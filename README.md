@@ -16,8 +16,6 @@
 magpie plugin add github:baijiu666/magpie-xiaoyiwork
 ```
 
-私有仓，需要本机已授权 GitHub SSH。
-
 ## 使用
 
 作为 magpie 插件加载后，在 provider 列表里选择「小艺Work」，按提示登录即可。
