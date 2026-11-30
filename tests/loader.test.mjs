@@ -1248,6 +1248,94 @@ test("已有 uid + metadata.deviceId：一次本机读取都不做，也不写 m
 })
 
 
+test("两个插件实例：本机身份 memo 与失败负缓存都不共享", async () => {
+  const calls = stubFetch(
+    () => new Response(STREAM_SSE, { status: 200, headers: { "content-type": "text/event-stream" } }),
+  )
+  const sharedAuth = { type: "api", key: "shared-pasted-credential" }
+  const requestBody = JSON.stringify({
+    model: "LLM_DeepSeekV4_Think",
+    messages: [{ role: "user", content: "hi" }],
+    stream: true,
+  })
+  const readersFor = (uid) => ({
+    readBusinessCredential: () => ({ uid }),
+    readAuthSession: () => ({}),
+    deviceIdFor: (value) => `machine_${value}`,
+  })
+
+  const loaderA = await makeLoaderWith(sharedAuth, { __localReaders: readersFor("local-uid-A") })
+  const loaderB = await makeLoaderWith(sharedAuth, { __localReaders: readersFor("local-uid-B") })
+
+  await (await loaderA.fetch(CHAT_URL, { method: "POST", body: requestBody })).text()
+  await (await loaderB.fetch(CHAT_URL, { method: "POST", body: requestBody })).text()
+
+  const headersA = new Headers(calls[0].init.headers)
+  const headersB = new Headers(calls[1].init.headers)
+  assert.equal(headersA.get("x-uid"), "local-uid-A")
+  assert.equal(headersA.get("x-device-id"), "machine_local-uid-A")
+  assert.equal(headersB.get("x-uid"), "local-uid-B", "实例 B 不许复用实例 A 的 memo")
+  assert.equal(headersB.get("x-device-id"), "machine_local-uid-B")
+
+  const failingReaders = {
+    readBusinessCredential: () => {
+      throw new Error("no client")
+    },
+    readAuthSession: () => {
+      throw new Error("no session")
+    },
+    deviceIdFor: () => "",
+  }
+  const loaderFailed = await makeLoaderWith(sharedAuth, { __localReaders: failingReaders })
+  const failedResponse = await loaderFailed.fetch(CHAT_URL, { method: "POST", body: requestBody })
+  await failedResponse.text()
+  assert.equal(failedResponse.status, 401, "实例 A/B 的成功 memo 不许掩盖本实例的读取失败")
+
+  const loaderFresh = await makeLoaderWith(sharedAuth, { __localReaders: readersFor("local-uid-D") })
+  const freshResponse = await loaderFresh.fetch(CHAT_URL, { method: "POST", body: requestBody })
+  await freshResponse.text()
+  assert.equal(freshResponse.status, 200, "别的实例的失败负缓存不许挡住本实例")
+  assert.equal(new Headers(calls.at(-1).init.headers).get("x-uid"), "local-uid-D")
+  assert.equal(calls.length, 3)
+})
+
+test("本机身份失败负缓存最多 64 条，最旧的先淘汰", async () => {
+  const cache = _internal.localIdentityCache
+  cache.clear()
+  let now = 2_000_000
+  cache.setClock(() => now)
+  let reads = 0
+  const readers = {
+    readBusinessCredential: () => {
+      reads += 1
+      throw new Error("no client")
+    },
+    readAuthSession: () => {
+      reads += 1
+      throw new Error("no session")
+    },
+    deviceIdFor: () => "",
+  }
+
+  try {
+    for (let i = 0; i < 65; i += 1) {
+      await _internal.withLocalIdentity({ type: "api", key: `cred-${i}` }, readers)
+    }
+    assert.equal(reads, 130)
+
+    const beforeRecent = reads
+    await _internal.withLocalIdentity({ type: "api", key: "cred-64" }, readers)
+    assert.equal(reads, beforeRecent, "最近 64 条失败仍在负缓存窗口内")
+
+    const beforeOldest = reads
+    await _internal.withLocalIdentity({ type: "api", key: "cred-0" }, readers)
+    assert.equal(reads, beforeOldest + 2, "第 65 条失败记录挤掉了最旧的 cred-0")
+  } finally {
+    cache.setClock(null)
+    cache.clear()
+  }
+})
+
 test("body 快速路径：模型无需改写且已是 stream:true → 复用原始字符串（不重排 JSON）", async () => {
   const calls = stubFetch(
     () => new Response(STREAM_SSE, { status: 200, headers: { "content-type": "text/event-stream" } }),
