@@ -77,7 +77,8 @@ export function buildUsage(snapshot, { accountId, ledger } = {}) {
 
   if (limit0 > 0) {
     const limit = Math.max(limit0, balance)
-    const used = roundPoints(Math.min(Math.max(limit - balance, 0), limit))
+    const amount = roundPoints(Math.min(Math.max(limit - balance, 0), limit))
+    const used = limit > 0 ? Math.round((amount / limit) * 10000) / 100 : 0
     return {
       plan,
       ...user,
@@ -86,9 +87,9 @@ export function buildUsage(snapshot, { accountId, ledger } = {}) {
           name: POINT_NAME,
           unit: POINT_UNIT,
           used,
-          amount: used,
+          amount,
           limit,
-          display: `已用 ${fmt(used)} / ${fmt(limit)} ${POINT_UNIT}`,
+          display: `已用 ${fmt(amount)} / ${fmt(limit)} ${POINT_UNIT}`,
         },
       ],
     }

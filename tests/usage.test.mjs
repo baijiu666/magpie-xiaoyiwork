@@ -71,13 +71,13 @@ test("当前月 +200 发放、余额 200 → 真实进度条 0/200，且不发�
   assert.equal("balance" in usage, false)
 })
 
-test("已消耗：发放 200、余额 150 → 已用 50 / 总量 200", () => {
+test("已消耗：发放 200、余额 150 → used 25%（amount 50）/ limit 200", () => {
   const usage = buildUsage(freeSnapshot({ points: 150 }), { ledger: [grant(200)] })
   assert.deepEqual(usage.windows, [
     {
       name: "点数",
       unit: "点数",
-      used: 50,
+      used: 25,
       amount: 50,
       limit: 200,
       display: "已用 50 / 200 点数",
@@ -110,7 +110,8 @@ test("同月两笔发放 → 分母求和（200 + 50）", () => {
     ledger: [grant(200, { when: thisMonth(1) }), grant(50, { when: thisMonth(2) })],
   })
   assert.equal(usage.windows[0].limit, 250)
-  assert.equal(usage.windows[0].used, 50)
+  assert.equal(usage.windows[0].used, 20)
+  assert.equal(usage.windows[0].amount, 50)
   assert.equal(usage.windows[0].display, "已用 50 / 250 点数")
 })
 
@@ -124,7 +125,8 @@ test("当前月没有发放 → 取「有效期至」仍未到期的上期发放
     ],
   })
   assert.equal(usage.windows[0].limit, 300)
-  assert.equal(usage.windows[0].used, 100)
+  assert.equal(usage.windows[0].used, 33.33)
+  assert.equal(usage.windows[0].amount, 100)
   assert.equal(usage.windows[0].display, "已用 100 / 300 点数")
 })
 
@@ -136,7 +138,8 @@ test("上期发放全部过期 → 仍取 createTime 最新的一笔正数记录
     ],
   })
   assert.equal(usage.windows[0].limit, 80)
-  assert.equal(usage.windows[0].used, 30)
+  assert.equal(usage.windows[0].used, 37.5)
+  assert.equal(usage.windows[0].amount, 30)
 })
 
 test("余额 > 本期发放（购买 / 结余）→ limit 取余额，已用 0，绝不出现负数", () => {
@@ -164,17 +167,20 @@ test("小数账本：两位小数展示、负数不参与分母、运算不出�
   assert.equal(zero.windows[0].display, "已用 0 / 2.06 点数")
 
   const partiallyUsed = buildUsage(freeSnapshot({ points: 1 }), { ledger: [grant(2.06)] })
-  assert.equal(partiallyUsed.windows[0].used, 1.06)
+  assert.equal(partiallyUsed.windows[0].used, 51.46)
+  assert.equal(partiallyUsed.windows[0].amount, 1.06)
   assert.equal(partiallyUsed.windows[0].display, "已用 1.06 / 2.06 点数")
 
   const mostlyUsed = buildUsage(freeSnapshot({ points: 0.1 }), { ledger: [grant(0.3)] })
-  assert.equal(mostlyUsed.windows[0].used, 0.2)
+  assert.equal(mostlyUsed.windows[0].used, 66.67)
+  assert.equal(mostlyUsed.windows[0].amount, 0.2)
   assert.equal(mostlyUsed.windows[0].limit, 0.3)
 })
 
-test("0 点 + 有发放 → 已用等于发放额（0 点无账本已在钱包用例覆盖）", () => {
+test("0 点 + 有发放 → used 100%（amount 等于发放额，0 点无账本已在钱包用例覆盖）", () => {
   const spent = buildUsage(freeSnapshot({ points: 0 }), { ledger: [grant(200)] })
-  assert.equal(spent.windows[0].used, 200)
+  assert.equal(spent.windows[0].used, 100)
+  assert.equal(spent.windows[0].amount, 200)
   assert.equal(spent.windows[0].limit, 200)
   assert.equal(spent.windows[0].display, "已用 200 / 200 点数")
 })
