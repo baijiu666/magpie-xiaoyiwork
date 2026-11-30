@@ -1,7 +1,6 @@
 
 import { createHash, randomBytes } from "node:crypto"
 import { createServer } from "node:http"
-import { spawn } from "node:child_process"
 
 import { CLIENT_ID, GATEWAY_ORIGIN, credentialExpiryMs, validTimeSecOf } from "./config.mjs"
 import { CODES, upstreamError } from "./errors.mjs"
@@ -39,7 +38,6 @@ const DEFAULTS = Object.freeze({
   readBusinessCredential,
   writeBusinessCredential,
   deviceIdFor,
-  openExternal,
   startCallbackServer,
   completeBrowserLogin,
   now: () => Date.now(),
@@ -179,38 +177,6 @@ export async function fetchUid({ openId, accessToken, signal } = {}) {
     })
   }
   return uid
-}
-
-export function openExternal(url, { spawn: spawnFn = spawn, platform = process.platform } = {}) {
-  const target = String(url ?? "").trim()
-  if (!/^https?:\/\//i.test(target)) return false
-  if (/["\r\n]/.test(target)) return false
-
-  let command
-  let args
-  const options = { detached: true, stdio: "ignore", windowsHide: true }
-  if (platform === "win32") {
-    command = "cmd"
-    args = ["/c", "start", '""', `"${target}"`]
-    options.windowsVerbatimArguments = true
-  } else if (platform === "darwin") {
-    command = "open"
-    args = [target]
-  } else if (platform === "linux") {
-    command = "xdg-open"
-    args = [target]
-  } else {
-    return false
-  }
-
-  try {
-    const child = spawnFn(command, args, options)
-    child?.on?.("error", () => {})
-    child?.unref?.()
-    return true
-  } catch {
-    return false
-  }
 }
 
 function callbackListenError(error, port) {
@@ -549,14 +515,6 @@ export async function beginBrowserLogin({ signal } = {}) {
   const pkce = newPkce()
   const url = buildAuthorizeUrl(pkce)
 
-  const open = (target) => {
-    try {
-      return dep("openExternal")(target) === true
-    } catch {
-      return false
-    }
-  }
-
   const complete = (args) => dep("completeBrowserLogin")(args)
 
   let server
@@ -571,14 +529,12 @@ export async function beginBrowserLogin({ signal } = {}) {
   } catch (error) {
     if (error?.code !== CODES.concurrencyConflict) throw error
 
-    const opened = open(url)
     return {
       url,
       method: "code",
-      opened,
-      instructions: opened
-        ? "已在浏览器打开华为登录页。端口 17355 被小艺Work 客户端占用，无法自动接住回调：登录成功后浏览器会打不开 127.0.0.1 页面，把地址栏里的完整链接贴进来即可。"
-        : "端口 17355 被小艺Work 客户端占用。请用浏览器打开下面的链接登录，完成后把回调链接贴进来。",
+      opened: false,
+      instructions:
+        "端口 17355 被小艺Work 客户端占用，无法自动接住回调。magpie 会打开下面的登录链接；若浏览器没有自动打开，请手动打开链接登录，完成后把回调链接贴进来。",
       async callback(value, opts = {}) {
         try {
           const parsed = parseCallbackInput(value, { expectedState: pkce.state })
@@ -600,14 +556,12 @@ export async function beginBrowserLogin({ signal } = {}) {
     }
   }
 
-  const opened = open(url)
   return {
     url,
     method: "auto",
-    opened,
-    instructions: opened
-      ? "已在浏览器打开华为登录页，完成登录后会自动回到 magpie。"
-      : "请用浏览器打开下面的链接完成华为登录，登录成功后会自动回到 magpie。",
+    opened: false,
+    instructions:
+      "magpie 会打开下面的登录链接；若浏览器没有自动打开，请手动打开链接完成华为登录，登录成功后会自动回到 magpie。",
     async callback(_value, opts = {}) {
       const onAbort = () => {
         try {

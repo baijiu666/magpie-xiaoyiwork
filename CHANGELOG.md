@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.2.9 — 2026-12-01
+
+- **交给 magpie 打开登录页**。移除插件自带的系统浏览器启动器（`openExternal` 与
+  `node:child_process` 依赖），`authorize` 返回 `opened: false`，由 magpie 打开返回的
+  authorize URL；提示文案改为「magpie 会打开登录链接，没自动打开就手动打开」。
+  回调监听、state / PKCE 校验与端口被占后的粘贴回调链路不变。
+
 ## 0.2.8 — 2026-12-01
 
 - **修复：本机身份缓存按插件实例隔离**。成功 memo 与失败负缓存从模块全局移进插件工厂实例，

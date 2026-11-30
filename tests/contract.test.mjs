@@ -139,7 +139,6 @@ test("auth.methods：恰好两条 —— 从浏览器登录（oauth）+ 从本�
 test("从浏览器登录：authorize 返回华为 authorize URL + 17355 回调，且只绑端口不等待", async () => {
   const hooks = await hooksOf()
   const originalHooks = browserTest.hooks
-  let openedUrl = ""
   let bindArgs = null
 
   browserTest.hooks = {
@@ -152,10 +151,6 @@ test("从浏览器登录：authorize 返回华为 authorize URL + 17355 回调�
         close() {},
       }
     },
-    openExternal: (url) => {
-      openedUrl = url
-      return true
-    },
   }
 
   try {
@@ -164,9 +159,9 @@ test("从浏览器登录：authorize 返回华为 authorize URL + 17355 回调�
     assert.ok(authorization && typeof authorization === "object")
     assert.equal(authorization.type, undefined, "authorize 成功时返回描述对象，不是 {type:success}")
     assert.equal(authorization.method, "auto")
-    assert.equal(authorization.opened, true)
+    assert.equal(authorization.opened, false, "插件不自开浏览器，交给 magpie 打开")
     assert.equal(typeof authorization.callback, "function", "等待必须在 callback 里")
-    assert.match(authorization.instructions, /已在浏览器打开华为登录页/)
+    assert.match(authorization.instructions, /magpie 会打开下面的登录链接/)
 
     assert.match(authorization.url, /^https:\/\/oauth-login\.cloud\.huawei\.com\/oauth2\/v3\/authorize\?/)
 
@@ -174,13 +169,12 @@ test("从浏览器登录：authorize 返回华为 authorize URL + 17355 回调�
     assert.equal(bindArgs.port, 17355)
     assert.equal(bindArgs.path, "/auth/callback")
     assert.equal(bindArgs.state, url.searchParams.get("state"))
-    assert.equal(openedUrl, authorization.url)
   } finally {
     browserTest.hooks = originalHooks
   }
 })
 
-test("从浏览器登录：17355 被客户端占用 → method code（贴回调链接），仍打开登录页", async () => {
+test("从浏览器登录：17355 被客户端占用 → method code（贴回调链接）", async () => {
   const hooks = await hooksOf()
   const originalHooks = browserTest.hooks
 
@@ -193,13 +187,12 @@ test("从浏览器登录：17355 被客户端占用 → method code（贴回调�
         { code: CODES.concurrencyConflict },
       )
     },
-    openExternal: () => true,
   }
 
   try {
     const authorization = await hooks.auth.methods[0].authorize()
     assert.equal(authorization.method, "code")
-    assert.equal(authorization.opened, true)
+    assert.equal(authorization.opened, false, "插件不自开浏览器，交给 magpie 打开")
     assert.match(authorization.instructions, /端口 17355 被小艺Work 客户端占用/)
     assert.match(authorization.instructions, /贴进来|粘贴/)
     assert.equal(typeof authorization.callback, "function")
