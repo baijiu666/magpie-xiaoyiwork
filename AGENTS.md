@@ -4,7 +4,7 @@
 
 把「小艺Work」桌面端（Electron 44.7.0，客户端 0.7.7）背后的华为 HAG 模型网关接进 magpie。
 只有一个 provider：`xiaoyiwork`。`index.mjs` 只做装配（`config` / `auth` / `provider`），实现全在
-`src/`。当前版本 0.2.7。登录方式恰好两条：`从浏览器登录`（华为 OAuth + PKCE）与
+`src/`。当前版本 0.2.8。登录方式恰好两条：`从浏览器登录`（华为 OAuth + PKCE）与
 `从本地导入`（只读客户端安全存储）。
 
 ## 事实边界（改之前先看这一段）

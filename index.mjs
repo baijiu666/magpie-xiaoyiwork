@@ -34,41 +34,7 @@ function usageErrorFrom(error) {
 
 const LOCAL_IDENTITY_TTL_MS = 5 * 60_000
 const LOCAL_IDENTITY_FAILURE_TTL_MS = 30_000
-let localIdentityEntry = null
-const localIdentityFailures = new Map()
-let localIdentityNow = () => Date.now()
-
-const cachedLocalIdentity = (knownUid, wantDevice, owner) => {
-  const entry = localIdentityEntry
-  if (!entry) return null
-  if (localIdentityNow() - entry.at >= LOCAL_IDENTITY_TTL_MS) return null
-  if (wantDevice && !entry.deviceId) return null
-  if (knownUid && entry.uid && entry.uid !== knownUid) return null
-  if (owner && entry.owner && entry.owner !== owner) return null
-  return entry
-}
-
-const readLocalIdentity = async (knownUid, readers, wantDevice, owner) => {
-  const hit = cachedLocalIdentity(knownUid, wantDevice, owner)
-  if (hit) return hit
-  const now = localIdentityNow()
-  const failureKey = String(owner || knownUid || "unknown")
-  const failedAt = localIdentityFailures.get(failureKey)
-  if (failedAt && now - failedAt < LOCAL_IDENTITY_FAILURE_TTL_MS) {
-    return null
-  }
-
-  const uid = String(knownUid ?? "").trim() || (await localUidOf(readers))
-  const deviceId = wantDevice && uid ? await localDeviceIdOf(uid, readers) : ""
-  if (uid && (!wantDevice || deviceId)) {
-    localIdentityEntry = { uid, deviceId, at: now, owner }
-    localIdentityFailures.delete(failureKey)
-    return localIdentityEntry
-  }
-  localIdentityEntry = null
-  localIdentityFailures.set(failureKey, now)
-  return uid ? { uid, deviceId } : null
-}
+const LOCAL_IDENTITY_FAILURE_LIMIT = 64
 
 const localUidOf = async (readers = READERS) => {
   for (const read of [readers?.readBusinessCredential, readers?.readAuthSession]) {
@@ -94,48 +60,115 @@ const localDeviceIdOf = async (uid, readers = READERS) => {
   }
 }
 
-const withLocalIdentity = async (auth, readers = READERS) => {
-  const base = auth && typeof auth === "object" ? auth : {}
-  const storedUid = base.uid
-  const hasUid = typeof storedUid === "string" ? storedUid.trim() !== "" : Boolean(storedUid)
-  const access = typeof base.access === "string" ? base.access.trim() : base.access
-  const key = typeof base.key === "string" ? base.key.trim() : base.key
-  const hasCredential = Boolean(access || key)
+const createLocalIdentityStore = () => {
+  let memo = null
+  let now = () => Date.now()
+  const failures = new Map()
 
-  const storedDeviceId = base.metadata?.deviceId
-  const hasDeviceId =
-    typeof storedDeviceId === "string" ? storedDeviceId.trim() !== "" : Boolean(storedDeviceId)
+  const cachedLocalIdentity = (knownUid, wantDevice, owner) => {
+    if (!memo) return null
+    if (now() - memo.at >= LOCAL_IDENTITY_TTL_MS) return null
+    if (wantDevice && !memo.deviceId) return null
+    if (knownUid && memo.uid && memo.uid !== knownUid) return null
+    if (owner && memo.owner && memo.owner !== owner) return null
+    return memo
+  }
 
-  const metadata =
-    base.metadata && typeof base.metadata === "object" ? base.metadata : {}
+  const rememberFailure = (failureKey, at) => {
+    failures.delete(failureKey)
+    failures.set(failureKey, at)
+    while (failures.size > LOCAL_IDENTITY_FAILURE_LIMIT) {
+      failures.delete(failures.keys().next().value)
+    }
+  }
 
-  if ((hasUid && hasDeviceId) || !hasCredential) {
+  const readLocalIdentity = async (knownUid, readers, wantDevice, owner) => {
+    const hit = cachedLocalIdentity(knownUid, wantDevice, owner)
+    if (hit) return hit
+    const at = now()
+    const failureKey = String(owner || knownUid || "unknown")
+    const failedAt = failures.get(failureKey)
+    if (failedAt && at - failedAt < LOCAL_IDENTITY_FAILURE_TTL_MS) {
+      return null
+    }
+
+    const uid = String(knownUid ?? "").trim() || (await localUidOf(readers))
+    const deviceId = wantDevice && uid ? await localDeviceIdOf(uid, readers) : ""
+    if (uid && (!wantDevice || deviceId)) {
+      memo = { uid, deviceId, at, owner }
+      failures.delete(failureKey)
+      return memo
+    }
+    memo = null
+    rememberFailure(failureKey, at)
+    return uid ? { uid, deviceId } : null
+  }
+
+  const withLocalIdentity = async (auth, readers = READERS) => {
+    const base = auth && typeof auth === "object" ? auth : {}
+    const storedUid = base.uid
+    const hasUid = typeof storedUid === "string" ? storedUid.trim() !== "" : Boolean(storedUid)
+    const access = typeof base.access === "string" ? base.access.trim() : base.access
+    const key = typeof base.key === "string" ? base.key.trim() : base.key
+    const hasCredential = Boolean(access || key)
+
+    const storedDeviceId = base.metadata?.deviceId
+    const hasDeviceId =
+      typeof storedDeviceId === "string" ? storedDeviceId.trim() !== "" : Boolean(storedDeviceId)
+
+    const metadata =
+      base.metadata && typeof base.metadata === "object" ? base.metadata : {}
+
+    if ((hasUid && hasDeviceId) || !hasCredential) {
+      return {
+        ...base,
+        ...(hasUid ? { uid: storedUid } : {}),
+        metadata: {
+          ...metadata,
+          ...(hasDeviceId ? { deviceId: storedDeviceId } : {}),
+        },
+      }
+    }
+
+    const wantDevice = !hasDeviceId
+    const knownUid = hasUid ? String(storedUid).trim() : ""
+    const owner = hasUid ? String(storedUid) : String(key || access || "")
+    const identity = await readLocalIdentity(knownUid, readers, wantDevice, owner)
+    const uid = hasUid ? storedUid : identity?.uid || ""
+    const deviceId = hasDeviceId ? storedDeviceId : identity?.deviceId || ""
+
     return {
       ...base,
-      ...(hasUid ? { uid: storedUid } : {}),
+      ...(hasUid || uid ? { uid } : {}),
       metadata: {
         ...metadata,
-        ...(hasDeviceId ? { deviceId: storedDeviceId } : {}),
+        ...(hasDeviceId || deviceId ? { deviceId } : {}),
       },
     }
   }
 
-  const wantDevice = !hasDeviceId
-  const knownUid = hasUid ? String(storedUid).trim() : ""
-  const owner = hasUid ? String(storedUid) : String(key || access || "")
-  const identity = await readLocalIdentity(knownUid, readers, wantDevice, owner)
-  const uid = hasUid ? storedUid : identity?.uid || ""
-  const deviceId = hasDeviceId ? storedDeviceId : identity?.deviceId || ""
-
   return {
-    ...base,
-    ...(hasUid || uid ? { uid } : {}),
-    metadata: {
-      ...metadata,
-      ...(hasDeviceId || deviceId ? { deviceId } : {}),
-    },
+    withLocalIdentity,
+    cache: Object.freeze({
+      clear() {
+        memo = null
+        failures.clear()
+      },
+      setClock(clock) {
+        now = typeof clock === "function" ? clock : () => Date.now()
+      },
+      seed(entry) {
+        memo = entry && typeof entry === "object" ? { ...entry } : null
+        failures.clear()
+      },
+      peek() {
+        return memo
+      },
+    }),
   }
 }
+
+const defaultLocalIdentityStore = createLocalIdentityStore()
 
 const DEFAULT_MAX_CONCURRENCY = 64
 
@@ -150,6 +183,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
       ? options.__localReaders
       : {}),
   }
+  const localIdentityStore = createLocalIdentityStore()
 
   return {
     config: async (cfg) => {
@@ -251,7 +285,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
                 }
               }
 
-              const auth = await withLocalIdentity(await getAuth(), localReaders)
+              const auth = await localIdentityStore.withLocalIdentity(await getAuth(), localReaders)
               if (auth?.key && (!auth?.uid || !auth?.metadata?.deviceId)) {
                 return errorResponseOf(
                   upstreamError("本机身份读取失败：请打开小艺Work 客户端后再试", 401, {
@@ -276,7 +310,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
       },
 
       async usage(getAuth, _provider, opts = {}) {
-        const auth = await withLocalIdentity(await getAuth(), localReaders)
+        const auth = await localIdentityStore.withLocalIdentity(await getAuth(), localReaders)
         const credential = credentialOf(auth, "access")
         const uid = uidOf(auth)
         if (!credential || !uid) return usageError("小艺Work 未登录")
@@ -344,21 +378,6 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
 }
 
 export const _internal = Object.freeze({
-  withLocalIdentity,
-  localIdentityCache: Object.freeze({
-    clear() {
-      localIdentityEntry = null
-      localIdentityFailures.clear()
-    },
-    setClock(clock) {
-      localIdentityNow = typeof clock === "function" ? clock : () => Date.now()
-    },
-    seed(entry) {
-      localIdentityEntry = entry && typeof entry === "object" ? { ...entry } : null
-      localIdentityFailures.clear()
-    },
-    peek() {
-      return localIdentityEntry
-    },
-  }),
+  withLocalIdentity: defaultLocalIdentityStore.withLocalIdentity,
+  localIdentityCache: defaultLocalIdentityStore.cache,
 })
