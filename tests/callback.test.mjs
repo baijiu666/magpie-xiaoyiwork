@@ -21,7 +21,6 @@ import {
   decodeIdToken,
   exchangeCodeForToken,
   fetchUid,
-  openExternal,
   startCallbackServer,
   parseCallbackInput,
   completeBrowserLogin,
@@ -44,7 +43,6 @@ function offlineHooks(overrides = {}) {
     readBusinessCredential: refuse("读注册表"),
     writeBusinessCredential: refuse("写注册表"),
     deviceIdFor: refuse("读机器标识"),
-    openExternal: refuse("打开浏览器"),
     startCallbackServer: refuse("监听端口"),
     completeBrowserLogin: refuse("完成登录"),
     now: () => NOW,
@@ -423,63 +421,6 @@ test("fetchUid：nsp_svc=huawei.oauth2.user.getTokenInfo 表单，uid 数字/字
 })
 
 
-test("openExternal：三平台命令正确，detached + ignore stdio + unref", () => {
-  const makeSpawn = () => {
-    const calls = []
-    const spawnFake = (command, args, options) => {
-      calls.push({ command, args, options })
-      return {
-        on() {},
-        unref() {},
-      }
-    }
-    spawnFake.calls = calls
-    return spawnFake
-  }
-
-  const url = "https://oauth-login.cloud.huawei.com/oauth2/v3/authorize?x=1&y=2"
-
-  const win = makeSpawn()
-  assert.equal(openExternal(url, { spawn: win, platform: "win32" }), true)
-  assert.deepEqual(win.calls[0].command, "cmd")
-  assert.deepEqual(win.calls[0].args, ["/c", "start", '""', `"${url}"`])
-  assert.equal(win.calls[0].args.join(" "), `/c start "" "${url}"`)
-  assert.equal(win.calls[0].options.detached, true)
-  assert.equal(win.calls[0].options.stdio, "ignore")
-  assert.equal(win.calls[0].options.windowsVerbatimArguments, true)
-
-  const mac = makeSpawn()
-  assert.equal(openExternal(url, { spawn: mac, platform: "darwin" }), true)
-  assert.deepEqual(mac.calls[0].command, "open")
-  assert.deepEqual(mac.calls[0].args, [url])
-
-  const linux = makeSpawn()
-  assert.equal(openExternal(url, { spawn: linux, platform: "linux" }), true)
-  assert.deepEqual(linux.calls[0].command, "xdg-open")
-  assert.deepEqual(linux.calls[0].args, [url])
-
-  const never = makeSpawn()
-  assert.equal(openExternal(url, { spawn: never, platform: "aix" }), false)
-  assert.equal(never.calls.length, 0)
-  assert.equal(openExternal("javascript:alert(1)", { spawn: never, platform: "linux" }), false)
-  assert.equal(never.calls.length, 0)
-  assert.equal(
-    openExternal('https://evil.example/"&calc&"', { spawn: never, platform: "win32" }),
-    false,
-  )
-  assert.equal(never.calls.length, 0)
-  assert.equal(
-    openExternal(url, {
-      spawn: () => {
-        throw new Error("no browser")
-      },
-      platform: "linux",
-    }),
-    false,
-  )
-})
-
-
 function loginHooks(overrides = {}) {
   return offlineHooks({
     exchangeCodeForToken: async () => ({
@@ -659,7 +600,6 @@ test("beginBrowserLogin：端口可用 → method auto，authorize 立即返回�
       port: 17355,
       close() {},
     }),
-    openExternal: () => true,
     completeBrowserLogin: async (args) => ({
       type: "success",
       access: "bc",
@@ -675,9 +615,9 @@ test("beginBrowserLogin：端口可用 → method auto，authorize 立即返回�
 
   const authorization = await beginBrowserLogin()
   assert.equal(authorization.method, "auto")
-  assert.equal(authorization.opened, true)
+  assert.equal(authorization.opened, false)
   assert.equal(typeof authorization.callback, "function")
-  assert.match(authorization.instructions, /已在浏览器打开华为登录页/)
+  assert.match(authorization.instructions, /magpie 会打开下面的登录链接/)
   assert.match(authorization.url, /oauth-login\.cloud\.huawei\.com\/oauth2\/v3\/authorize/)
 
   const result = await authorization.callback(undefined, {})
@@ -695,7 +635,6 @@ test("beginBrowserLogin：端口被占 → method code，贴回的回调链接�
         { code: CODES.concurrencyConflict },
       )
     },
-    openExternal: () => true,
     completeBrowserLogin: async (args) => ({
       type: "success",
       access: "bc",
@@ -710,7 +649,7 @@ test("beginBrowserLogin：端口被占 → method code，贴回的回调链接�
 
   const authorization = await beginBrowserLogin()
   assert.equal(authorization.method, "code")
-  assert.equal(authorization.opened, true)
+  assert.equal(authorization.opened, false)
   assert.match(authorization.instructions, /端口 17355/)
   assert.match(authorization.url, /oauth-login\.cloud\.huawei\.com\/oauth2\/v3\/authorize/)
 
@@ -741,7 +680,6 @@ test("beginBrowserLogin：回调等待失败（超时 / abort）→ {type:failed
   codePromise.catch(() => {})
   browserTest.hooks = offlineHooks({
     startCallbackServer: async () => ({ codePromise, port: CALLBACK_PORT, close() {} }),
-    openExternal: () => true,
   })
 
   const authorization = await beginBrowserLogin()
@@ -768,7 +706,6 @@ test("beginBrowserLogin：取消 callback 的 signal → 关闭监听并返回 f
         )
       },
     }),
-    openExternal: () => true,
   })
 
   const authorization = await beginBrowserLogin()
