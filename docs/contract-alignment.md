@@ -77,8 +77,8 @@
 |---|---|---|---|
 | 第三个参数 | 只有宿主给了 `signal` 才传第三个参数（§2.5） | `async usage(getAuth, _provider, opts = {})`，用 `opts?.signal`；账本查询用 `AbortSignal.any([timeout(4s), signal])` | 不解构 `{signal}` 会在宿主不传时炸；账本也要能被取消 |
 | 顶层 / 窗口 `balance` | 顶层 `balance` **只认字符串**；窗口 `balance` **只认数字**（§2.5、§9 #17/#18） | 有窗口时不发顶层 `balance`；进度条窗口发 `used`/`amount`/`limit`（数字）+ `display`（字符串）；降级窗口发 `balance`（数字） | 有窗口时顶层是重复信息；类型必须与宿主读取一致 |
-| 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5） | `used = clamp(本期发放 − 余额, 0, limit)`，`limit = max(本期发放, 余额)`；本账号 `0 / 200` | 分母来自厂商账本发放记录（`order/operate`，不带 `mediaIds`），不是「总量=剩余」的假分母 |
-| `used: null` / `windows: []` | 缺 `used` 不是 0；空数组合法（§2.5、§9 #1） | 进度条窗口显式给 `used`（可以是真实的 0）；降级窗口不给；只有错误卡片才是 `[]` | 0 是真实已用量，不是「没说」 |
+| 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5）；`used` 是 0–100 的百分数 | `amount = clamp(本期发放 − 余额, 0, limit)`，`used = round(amount / limit × 10000) / 100`，`limit = max(本期发放, 余额)`；本账号 `used 0`、`amount 0 / 200` | 分母来自厂商账本发放记录（`order/operate`，不带 `mediaIds`），不是「总量=剩余」的假分母；`used` 发绝对值会让宿主把进度条画到 20000% |
+| `used: null` / `windows: []` | 缺 `used` 不是 0；空数组合法（§2.5、§9 #1） | 进度条窗口显式给 `used`（可以是真实的 0）；降级窗口不给；只有错误卡片才是 `[]` | 0 是真实的 0%，不是「没说」 |
 | 上游没说余额 | 不要报 0；给 `aside` 或 `error`（§2.5） | 拿不到就 `usageError(message)` → `{error, windows: []}` | “不知道”不是“余额是 0” |
 | 401 / 403 的区分 | 契约只定义 `signIn` 取值，不规定何时标账号 | billing 401 先采纳本机「同 uid 且更新」的票重试一次（与聊天路径同策略）；`http.mjs` 把 401/403 的原始状态保留在 `upstreamStatus` 上，403 视为权益/权限 → `usageError`（不写 `signIn`） | 客户端刚换票时不该把账号标成待登录；权益 403 换票也救不回来 |
 | `signIn` / 时间 / 多窗口 | 只认 `expired` / `kept` / `renewed`；`when()` 只收 ISO / 秒 / 毫秒；可以多窗口（§2.5） | `usageError` 只透传三个值；**不产出任何时间字段**；只发一条「点数」窗口 | `expireTime` / `有效期至` 都不是额度重置时刻；拆套餐只会暗示第二份额度 |

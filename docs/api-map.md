@@ -365,10 +365,11 @@ limit0 = Σ change>0 且 createTime.slice(0,7) === 当前月
          当前月没有 → 取「有效期至 >= 今天」的正数记录里 createTime 最新的一笔
          再不行   → 取 createTime 最新的一笔正数记录
 limit  = max(limit0, balance)          // 余额 > 发放（购买/结余）时不出现负的已用
-used   = clamp(limit - balance, 0, limit)
+amount = clamp(limit - balance, 0, limit)
+used   = limit > 0 ? round(amount / limit × 10000) / 100 : 0   // 宿主口径：0–100 百分数
 ```
 
-本账号实测：`limit0 = 200`、`balance = 200` → `limit 200`、`used 0`。实现：
+本账号实测：`limit0 = 200`、`balance = 200` → `limit 200`、`amount 0`、`used 0`。实现：
 `src/desktop-api.mjs#fetchPointLedger` / `normalizePointLedger`。
 
 ---
