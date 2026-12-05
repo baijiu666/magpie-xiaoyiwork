@@ -196,7 +196,7 @@ function callbackListenError(error, port) {
 }
 
 function cancelledError() {
-  return upstreamError("登录已取消（浏览器登录流程被中止），请重新点「从浏览器登录」", 0, {
+  return upstreamError("登录已取消（浏览器登录流程被中止），请重新点「浏览器登录」", 0, {
     code: CODES.upstreamTimeout,
   })
 }
@@ -344,7 +344,7 @@ export async function startCallbackServer({
   if (!settled) {
     timer = setTimeout(() => {
       settleReject(
-        upstreamError("等待浏览器登录回调超时（5 分钟），请重新点「从浏览器登录」", 504, {
+        upstreamError("等待浏览器登录回调超时（5 分钟），请重新点「浏览器登录」", 504, {
           code: CODES.upstreamTimeout,
         }),
       )
@@ -541,7 +541,7 @@ export async function beginBrowserLogin({ signal } = {}) {
           if (parsed.stateMatch === false) {
             return {
               type: "failed",
-              error: "登录回调的 state 与发起时不一致（可能是过期的登录页），请重新点「从浏览器登录」。",
+              error: "登录回调的 state 与发起时不一致（可能是过期的登录页），请重新点「浏览器登录」。",
             }
           }
           return await complete({

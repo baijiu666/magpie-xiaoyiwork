@@ -100,7 +100,7 @@ test("config 路径：limit / reasoning / variants 与静态模型表同源", as
   assert.equal(models["MiniMax_M3.1_Flash"].reasoning, true)
 })
 
-test("auth.methods：恰好两条 —— 从浏览器登录（oauth）+ 从本地导入（api keyless）", async () => {
+test("auth.methods：恰好两条 —— 浏览器登录（oauth）+ 从本机导入（api keyless）", async () => {
   const hooks = await hooksOf()
   const methods = hooks.auth.methods
 
@@ -111,7 +111,7 @@ test("auth.methods：恰好两条 —— 从浏览器登录（oauth）+ 从本�
 
   const browser = methods[0]
   assert.equal(browser.type, "oauth")
-  assert.equal(browser.label, "从浏览器登录")
+  assert.equal(browser.label, "浏览器登录")
   assert.equal(browser.labels.en, "Sign in with a browser")
   assert.equal("placeholder" in browser, false, "oauth 上的 placeholder 宿主会丢掉（等于白写）")
   assert.equal(typeof browser.authorize, "function")
@@ -119,7 +119,7 @@ test("auth.methods：恰好两条 —— 从浏览器登录（oauth）+ 从本�
   const local = methods[1]
   assert.equal(local.type, "api")
   assert.equal(local.keyless, true)
-  assert.equal(local.label, "从本地导入")
+  assert.equal(local.label, "从本机导入")
   assert.equal(local.labels.en, "Import from this computer")
   assert.equal("placeholder" in local, false)
   assert.equal(typeof local.authorize, "function")
@@ -136,7 +136,7 @@ test("auth.methods：恰好两条 —— 从浏览器登录（oauth）+ 从本�
   assert.equal(/businessCredential|粘贴|paste/i.test(described), false)
 })
 
-test("从浏览器登录：authorize 返回华为 authorize URL + 17355 回调，且只绑端口不等待", async () => {
+test("浏览器登录：authorize 返回华为 authorize URL + 17355 回调，且只绑端口不等待", async () => {
   const hooks = await hooksOf()
   const originalHooks = browserTest.hooks
   let bindArgs = null
@@ -174,7 +174,7 @@ test("从浏览器登录：authorize 返回华为 authorize URL + 17355 回调�
   }
 })
 
-test("从浏览器登录：17355 被客户端占用 → method code（贴回调链接）", async () => {
+test("浏览器登录：17355 被客户端占用 → method code（贴回调链接）", async () => {
   const hooks = await hooksOf()
   const originalHooks = browserTest.hooks
 
@@ -202,7 +202,7 @@ test("从浏览器登录：17355 被客户端占用 → method code（贴回调�
   }
 })
 
-test("从浏览器登录：启动失败 → {type:failed,error}（界面不显示栈）", async () => {
+test("浏览器登录：启动失败 → {type:failed,error}（界面不显示栈）", async () => {
   const hooks = await hooksOf()
   const originalHooks = browserTest.hooks
 
