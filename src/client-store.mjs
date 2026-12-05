@@ -51,6 +51,7 @@ function normalizeError(err) {
 }
 
 const NEGATIVE_CACHE_TTL_MS = 30_000
+const NEGATIVE_CACHE_MAX_KEYS = 64
 let negativeCacheNow = () => Date.now()
 
 function negativeSlot() {
@@ -82,6 +83,10 @@ function negativeHit(key) {
 function negativeFail(key, reason) {
   let slot = negativeCaches.get(key)
   if (!slot) {
+    for (const [cachedKey, cachedSlot] of negativeCaches) {
+      if (!cachedSlot.hit(negativeCacheNow())) negativeCaches.delete(cachedKey)
+    }
+    if (negativeCaches.size >= NEGATIVE_CACHE_MAX_KEYS) negativeCaches.delete(negativeCaches.keys().next().value)
     slot = negativeSlot()
     negativeCaches.set(key, slot)
   }

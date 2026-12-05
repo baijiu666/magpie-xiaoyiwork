@@ -209,7 +209,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
       methods: [
         {
           type: "oauth",
-          label: "浏览器登录",
+          label: "从浏览器登录",
           labels: { en: "Sign in with a browser" },
           async authorize(_inputs, opts = {}) {
             try {
@@ -223,7 +223,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
         {
           type: "api",
           keyless: true,
-          label: "从本机导入",
+          label: "从本地导入",
           labels: { en: "Import from this computer" },
           async authorize(_inputs, opts = {}) {
             try {
