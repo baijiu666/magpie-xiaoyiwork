@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 
 import {
   PROVIDER,
@@ -188,6 +189,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
   return {
     config: async (cfg) => {
       cfg.provider ??= {}
+      const PROVIDER_WEBSITE = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).magpie.providers.xiaoyiwork.website
       const own = cfg.provider[PROVIDER] ?? {}
       cfg.provider[PROVIDER] = {
         ...own,
@@ -196,6 +198,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
         api: own.api ?? API_BASE,
         models: { ...staticModelTable(), ...(own.models ?? {}) },
         searches: own.searches ?? false,
+        website: own.website ?? PROVIDER_WEBSITE,
       }
     },
 
