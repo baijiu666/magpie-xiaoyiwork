@@ -17,7 +17,7 @@ import {
   chatErrorStatus,
   classifyNetworkError,
 } from "./errors.mjs"
-import { hasThinkingToggle, resolveModelId } from "./models.mjs"
+import { hasThinkingToggle, resolveModelId, modelEntryOf, sharedModelTable } from "./models.mjs"
 import { readBusinessCredential } from "./client-store.mjs"
 import { credentialOf, uidOf, deviceIdOf, derivedDeviceId } from "./identity.mjs"
 import { QUOTA_HINT, upstreamMessageOf, withTimeout } from "./http.mjs"
@@ -31,7 +31,7 @@ function chatUrl() {
   return `${String(API_BASE).replace(/\/+$/, "")}${CHAT_PATH}`
 }
 
-export function authHeaders(auth) {
+function authHeaders(auth) {
   const uid = uidOf(auth)
   const deviceId = deviceIdOf(auth, uid)
 
@@ -97,6 +97,28 @@ export function mapErrorFrame(error) {
   return { status: 502, code: CODES.upstreamError, message }
 }
 
+function unavailableModel(model) {
+  const table = sharedModelTable()
+  const known = Object.keys(table ?? {})
+  if (known.length === 0) return null
+  const entry = modelEntryOf(model)
+  if (!entry) {
+    return httpError({
+      status: 404,
+      code: CODES.modelNotFound,
+      message: `小艺Work 账号目录里没有模型 ${model}：请刷新模型列表后重选`,
+    })
+  }
+  if (entry.disabled === true) {
+    return httpError({
+      status: 403,
+      code: CODES.modelNotFound,
+      message: `模型 ${entry.name || model} 当前不可用：${entry.disabledReason || "上游标记为不可用"}`,
+    })
+  }
+  return null
+}
+
 function apiErrorOf(mapped) {
   return upstreamError(mapped.message, mapped.status, {
     code: mapped.code,
@@ -122,7 +144,7 @@ function numberFrom(...values) {
   return 0
 }
 
-export function normalizeUsage(usage) {
+function normalizeUsage(usage) {
   if (!usage || typeof usage !== "object" || !Object.keys(usage).length) return null
   const prompt = numberFrom(usage.prompt_tokens, usage.input_tokens)
   const completion = numberFrom(usage.completion_tokens, usage.output_tokens)
@@ -185,7 +207,7 @@ function chunkIdOf(json) {
   return `chatcmpl-${randomTraceId()}`
 }
 
-export function translateFrame(json, model, state = {}) {
+function translateFrame(json, model, state = {}) {
   const id = state.id || chunkIdOf(json)
   const created = Number.isFinite(state.created) ? state.created : Math.floor(Date.now() / 1000)
   let sentRole = state.sentRole === true
@@ -250,7 +272,7 @@ function parseFrameBlock(raw) {
   return frames
 }
 
-export function parseSseChunk(text) {
+function parseSseChunk(text) {
   const frames = []
   for (const raw of String(text ?? "").replace(/\r\n/g, "\n").split("\n\n")) {
     if (!raw.trim()) continue
@@ -276,7 +298,7 @@ function frameJson(frame) {
   return frame?.json ?? null
 }
 
-export function aggregate(frames) {
+function aggregate(frames) {
   let id = ""
   let model = ""
   let content = ""
@@ -656,6 +678,8 @@ export async function forwardChat({
 
   const rawModel = String(parsed?.model ?? "")
   const model = String(resolveModelId(parsed?.model) ?? parsed?.model ?? "")
+  const rejected = unavailableModel(model)
+  if (rejected) return rejected
   const bodyIsJson = typeof body === "string"
   const unchanged =
     bodyIsJson &&

@@ -14,7 +14,7 @@ const rel = (file) => file.slice(ROOT.length + 1)
 
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    if (e.name === "node_modules" || e.name === ".git") return []
+    if (e.name === "node_modules" || e.name === ".git" || e.name === ".agents") return []
     const path = join(dir, e.name)
     return e.isDirectory() ? walk(path) : [path]
   })

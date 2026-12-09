@@ -4,18 +4,24 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
 import { XiaoyiWorkPlugin, _internal } from "../index.mjs"
-import { staticModelTable } from "../src/models.mjs"
+import { installModelTable, modelTableOf, parseRemoteCatalog, resetModelCatalog } from "../src/models.mjs"
 import { _test as browserTest } from "../src/browser-login.mjs"
 import { CODES, upstreamError } from "../src/errors.mjs"
+import { EXPORT_ACTION } from "../src/export-accounts.mjs"
 
 const PROVIDER = "xiaoyiwork"
+const CATALOG_CAPTURE = JSON.parse(
+  readFileSync(new URL("../docs/reverse/xiaoyiwork/captures/models-20261209.json", import.meta.url), "utf8"),
+)
 const EXPECTED_MODELS = [
   "Auto-Model",
   "LLM_DeepSeekV4_Think",
   "DeepSeek_V4.1_Flash_VE",
   "OpenPanguV2-Pro",
+  "MiniMax_M4",
   "LLM_GLM5.3",
   "GLM_5.3_FLASH_VE",
+  "GLM_5.4_VE",
   "MiniMax_M3.1_Flash",
   "Kimi_K3.1_Pro_VE",
 ]
@@ -35,7 +41,7 @@ test("钩子集合：config / auth / provider 存在，chat.headers 不存在", 
   assert.equal(typeof hooks.provider.models, "function")
 })
 
-test("config：空配置也会补齐 name/npm/api/models/searches", async () => {
+test("config：空配置补齐 name/npm/api/searches/website，不再内嵌静态模型表", async () => {
   const hooks = await hooksOf()
   const cfg = {}
   await hooks.config(cfg)
@@ -46,8 +52,8 @@ test("config：空配置也会补齐 name/npm/api/models/searches", async () => 
   assert.equal(provider.npm, "@ai-sdk/openai-compatible")
   assert.equal(provider.api, "https://hag-drcn.op.dbankcloud.com/celia/v1/sse-api")
   assert.equal(provider.searches, false)
-  assert.equal(Object.keys(provider.models).length, EXPECTED_MODELS.length)
-  for (const id of EXPECTED_MODELS) assert.ok(provider.models[id], `缺少模型 ${id}`)
+  assert.equal(provider.website, "https://xiaoyi.huawei.com")
+  assert.equal("models" in provider, false, "模型目录从接口读，config 不写静态表")
 })
 
 test("config：保留用户自己的条目与 own.models 覆盖（用户优先）", async () => {
@@ -74,30 +80,21 @@ test("config：保留用户自己的条目与 own.models 覆盖（用户优先�
   assert.equal(provider.name, "我的小艺")
   assert.equal(provider.api, "https://my-proxy.example/v1")
   assert.equal(provider.npm, "@ai-sdk/openai")
+  assert.equal(provider.website, "https://xiaoyi.huawei.com")
   assert.equal(provider.models["LLM_GLM5.3"].name, "我自己改的名字")
-  assert.equal(Object.keys(provider.models).length, EXPECTED_MODELS.length)
-  assert.equal(provider.models["Kimi_K3.1_Pro_VE"].name, "Kimi K3.1 Pro")
+  assert.deepEqual(Object.keys(provider.models), ["LLM_GLM5.3"], "用户没写的模型不补静态表")
 })
 
-test("config 路径：limit / reasoning / variants 与静态模型表同源", async () => {
-  const hooks = await hooksOf()
-  const cfg = {}
-  await hooks.config(cfg)
-  const models = cfg.provider[PROVIDER].models
-  const expected = staticModelTable()
-
+test("目录条目形状：limit / reasoning / variants 与上游原文同源", () => {
+  const { table } = modelTableOf(parseRemoteCatalog(CATALOG_CAPTURE))
   for (const id of EXPECTED_MODELS) {
-    assert.deepEqual(models[id].limit, expected[id].limit, `${id}: limit 与静态表一致`)
-    assert.equal(models[id].reasoning, expected[id].reasoning, `${id}: 顶层 reasoning`)
-    assert.equal(
-      models[id].capabilities.reasoning,
-      expected[id].capabilities.reasoning,
-      `${id}: capabilities.reasoning`,
-    )
-    const expectedVariants = id === "DeepSeek_V4.1_Flash_VE"
-    assert.equal("variants" in models[id], expectedVariants, `${id}: variants 与静态表一致`)
+    assert.ok(table[id].limit.context > 0 && table[id].limit.output > 0, `${id}: limit`)
+    assert.equal(typeof table[id].reasoning, "boolean", `${id}: 顶层 reasoning`)
+    assert.equal(table[id].reasoning, table[id].capabilities.reasoning, `${id}: capabilities.reasoning`)
+    assert.equal("variants" in table[id], id === "DeepSeek_V4.1_Flash_VE", `${id}: variants`)
   }
-  assert.equal(models["MiniMax_M3.1_Flash"].reasoning, true)
+  assert.equal(table["MiniMax_M3.1_Flash"].reasoning, true)
+  assert.equal(table["MiniMax_M4"].reasoning, false, "新模型未实测")
 })
 
 test("auth.methods：恰好两条 —— 浏览器登录（oauth）+ 从本机导入（api keyless）", async () => {
@@ -222,8 +219,8 @@ test("浏览器登录：启动失败 → {type:failed,error}（界面不显示�
   }
 })
 
-test("auth.maxConcurrency：默认 = 实测安全值 64，合法 options 覆盖，非法值回退默认", async () => {
-  const MEASURED_DEFAULT = 64
+test("auth.maxConcurrency：默认 = 阶梯实测前一档 16，合法 options 覆盖，非法值回退默认", async () => {
+  const MEASURED_DEFAULT = 16
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
   assert.equal(pkg.magpie.maxConcurrency, MEASURED_DEFAULT, "package.json 与工厂默认值必须一致")
 
@@ -258,18 +255,21 @@ test("usage：未登录返回 {error, windows:[]}，不抛栈", async () => {
   assert.deepEqual(usage.windows, [])
 })
 
-test("provider.models：不发网络，登录/未登录都返回完整 8 条（gray 模型也暴露）", async () => {
+test("provider.models：从接口读目录，条数与上游原文对账一致", async () => {
+  resetModelCatalog()
   const hooks = await hooksOf()
   const originalFetch = globalThis.fetch
   let fetched = 0
   globalThis.fetch = async () => {
     fetched += 1
-    throw new Error("provider.models 不应发网络请求")
+    return new Response(JSON.stringify(CATALOG_CAPTURE), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
   }
 
   try {
-    const anon = await hooks.provider.models({}, {})
-    const authed = await hooks.provider.models(
+    const table = await hooks.provider.models(
       {},
       {
         auth: {
@@ -277,19 +277,65 @@ test("provider.models：不发网络，登录/未登录都返回完整 8 条（g
           uid: "20080000000005621",
           metadata: { deviceId: "machine_uid" },
         },
-        signal: AbortSignal.timeout(50),
+        signal: AbortSignal.timeout(5000),
       },
     )
 
-    for (const table of [anon, authed]) {
-      assert.equal(Object.keys(table).length, EXPECTED_MODELS.length)
-      for (const id of EXPECTED_MODELS) assert.ok(table[id], `缺少模型 ${id}`)
-    }
-    assert.ok(authed["LLM_GLM5.3"])
-    assert.ok(anon["LLM_GLM5.3"])
+    const upstream = parseRemoteCatalog(CATALOG_CAPTURE)
+    assert.equal(Object.keys(table).length, upstream.upstreamTotal)
+    assert.deepEqual(Object.keys(table), EXPECTED_MODELS)
+    assert.equal(fetched, 1)
+    assert.equal(table["GLM_5.4_VE"].name, "GLM-5.4")
+    assert.deepEqual(modelTableOf(upstream).table["MiniMax_M4"].limit, table["MiniMax_M4"].limit)
+  } finally {
+    globalThis.fetch = originalFetch
+    resetModelCatalog()
+  }
+})
+
+test("provider.models：未登录明确报 401，不打上游", async () => {
+  const hooks = await hooksOf()
+  const originalFetch = globalThis.fetch
+  let fetched = 0
+  globalThis.fetch = async () => {
+    fetched += 1
+    throw new Error("未登录不应该打上游")
+  }
+
+  try {
+    await assert.rejects(() => hooks.provider.models({}, {}), (error) => {
+      assert.equal(error.status, 401)
+      assert.equal(error.code, CODES.signInRequired)
+      return true
+    })
     assert.equal(fetched, 0)
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+test("provider.models：上游目录不可用时报明确失败，不发空清单", async () => {
+  resetModelCatalog()
+  const hooks = await hooksOf()
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ code: "serverError", desc: "gallery down" }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    })
+
+  try {
+    await assert.rejects(
+      () =>
+        hooks.provider.models(
+          {},
+          { auth: { access: "bc-fake", uid: "20080000000005621", metadata: { deviceId: "machine_uid" } } },
+        ),
+      /gallery down|HTTP 500|小艺Work/,
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+    resetModelCatalog()
   }
 })
 
@@ -399,7 +445,7 @@ test("usage：billing 与 ledger 并发发出（总耗时是 max 而不是 sum�
       ledgerStartedAt >= 0 && ledgerStartedAt < billingEndedAt,
       `ledger 应在 billing 结束前开始（ledger=${ledgerStartedAt}ms, billingEnd=${billingEndedAt}ms）`,
     )
-    assert.deepEqual(usage.windows, [{ name: "点数", unit: "点数", balance: 200 }])
+    assert.deepEqual(usage.windows, [{ name: "点数", display: "200" }])
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -445,7 +491,7 @@ test("usage：billing 401 + 本机同 uid 更新的票 → 采纳新票重试一
     const usage = await hooks.auth.usage(async () => auth, {}, {})
     assert.equal(billingCalls, 2, "401 后必须用新票重试恰好一次")
     assert.equal(usage.error, undefined, "重试成功就不是登录失效")
-    assert.deepEqual(usage.windows, [{ name: "点数", unit: "点数", balance: 200 }])
+    assert.deepEqual(usage.windows, [{ name: "点数", display: "200" }])
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -486,7 +532,7 @@ test("usage：billing 403（权益）→ 不标账号过期，也不去读本机
   }
 })
 
-test("usage：ledger 失败只降级 —— billing 卡片照常返回钱包窗口", async () => {
+test("usage：ledger 失败只降级 —— billing 卡片照常返回文字窗口", async () => {
   const hooks = await hooksOf()
   const originalFetch = globalThis.fetch
   let ledgerCalls = 0
@@ -505,11 +551,94 @@ test("usage：ledger 失败只降级 —— billing 卡片照常返回钱包窗�
     assert.deepEqual(usage, {
       plan: "小艺体验版",
       user: "小艺Work 5621",
-      windows: [{ name: "点数", unit: "点数", balance: 200 }],
+      windows: [{ name: "点数", display: "200" }],
+      actions: [EXPORT_ACTION],
     })
     assert.equal("balance" in usage, false, "有窗口时不再发顶层 balance（避免重复一行）")
     assert.equal("error" in usage, false)
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+test("usage：账本 60 秒内只读一次，余额每次都现取", async () => {
+  const hooks = await hooksOf()
+  const originalFetch = globalThis.fetch
+  let billingCalls = 0
+  let ledgerCalls = 0
+
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/order/operate")) {
+      ledgerCalls += 1
+      return jsonOk({ errorCode: "0", errorMessage: "Success", detail: { records: [] } })
+    }
+    billingCalls += 1
+    return jsonOk(BILLING_OK)
+  }
+
+  try {
+    await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
+    await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
+    assert.equal(billingCalls, 2, "余额必须每次现取")
+    assert.equal(ledgerCalls, 1, "账本 60 秒内复用")
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+const CHAT_URL = "https://hag-drcn.op.dbankcloud.com/celia/v1/sse-api/chat/completions"
+
+const chatWith = async (model) => {
+  const hooks = await hooksOf()
+  const loader = await hooks.auth.loader(async () => USAGE_AUTH, {})
+  const response = await loader.fetch(CHAT_URL, {
+    method: "POST",
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }], stream: true }),
+  })
+  return { status: response.status, body: await response.json().catch(() => null) }
+}
+
+test("网关：目录里没有的模型 → 404 model_not_found，不打上游", async () => {
+  resetModelCatalog()
+  installModelTable(modelTableOf(parseRemoteCatalog(CATALOG_CAPTURE)).table)
+  const originalFetch = globalThis.fetch
+  let fetched = 0
+  globalThis.fetch = async () => {
+    fetched += 1
+    throw new Error("目录外模型不应该发到上游")
+  }
+
+  try {
+    const result = await chatWith("NoSuchModel_xyz")
+    assert.equal(result.status, 404)
+    assert.equal(result.body.error.code, CODES.modelNotFound)
+    assert.equal(fetched, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+    resetModelCatalog()
+  }
+})
+
+test("网关：目录标记 disabled 的模型 → 403，附厂商原因，不打上游", async () => {
+  resetModelCatalog()
+  const table = modelTableOf(parseRemoteCatalog(CATALOG_CAPTURE)).table
+  table["GLM_5.4_VE"] = { ...table["GLM_5.4_VE"], disabled: true, disabledReason: "升级会员体验更强模型" }
+  installModelTable(table)
+  const originalFetch = globalThis.fetch
+  let fetched = 0
+  globalThis.fetch = async () => {
+    fetched += 1
+    throw new Error("disabled 模型不应该发到上游")
+  }
+
+  try {
+    const result = await chatWith("GLM_5.4_VE")
+    assert.equal(result.status, 403)
+    assert.equal(result.body.error.code, CODES.modelNotFound)
+    assert.match(result.body.error.message, /升级会员体验更强模型/)
+    assert.equal(fetched, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+    resetModelCatalog()
   }
 })

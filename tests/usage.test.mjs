@@ -85,7 +85,7 @@ test("已消耗：发放 200、余额 150 → used 25%（amount 50）/ limit 200
   ])
 })
 
-test("没有可作分母的账本 → 钱包型窗口，不编分母、不设 resetsAt", () => {
+test("没有可作分母的账本 → 文字窗口只显示余额，不编分母、不设 resetsAt", () => {
   const cases = [
     [undefined, 200],
     [null, 200],
@@ -98,9 +98,9 @@ test("没有可作分母的账本 → 钱包型窗口，不编分母、不设 re
     assert.deepEqual(usage, {
       plan: "小艺体验版",
       user: "小艺Work 5621",
-      windows: [{ name: "点数", unit: "点数", balance: points }],
+      windows: [{ name: "点数", display: String(points) }],
     })
-    assert.equal("balance" in usage, false)
+    assert.equal("balance" in usage, false, "文字窗口不给 balance（宿主会加「剩余」前缀并重复一行）")
     assert.equal(JSON.stringify(usage).includes("resetsAt"), false)
   }
 })

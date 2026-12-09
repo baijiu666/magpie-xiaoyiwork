@@ -19,13 +19,13 @@ export const TOKEN_URL = "https://oauth-login.cloud.huawei.com/oauth2/v3/token"
 export const UID_URL = "https://oauth-login.cloud.huawei.com/rest.php"
 
 export const CALLBACK_PORT = 17355
-export const CALLBACK_PATH = "/auth/callback"
+const CALLBACK_PATH = "/auth/callback"
 export const REDIRECT_URI = `http://127.0.0.1:${CALLBACK_PORT}${CALLBACK_PATH}`
 
 export const SCOPE =
   "openid profile https://www.huawei.com/auth/drive https://www.huawei.com/auth/drive.xiaoyiwork"
 
-export const LOGIN_TIMEOUT_MS = 5 * 60_000
+const LOGIN_TIMEOUT_MS = 5 * 60_000
 
 const PKCE_CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 const PKCE_LENGTH = 43

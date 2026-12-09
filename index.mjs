@@ -1,14 +1,20 @@
-import { readFileSync } from "node:fs"
-
 import {
   PROVIDER,
   PROVIDER_NAME,
+  PROVIDER_WEBSITE,
   SDK,
   API_BASE,
+  MAX_CONCURRENCY,
   USER_AGENT,
   ICON,
 } from "./src/config.mjs"
-import { staticModelTable, providerModelTable } from "./src/models.mjs"
+import {
+  fetchModelTable,
+  installModelTable,
+  modelEntryOf,
+  resolveModelId,
+  sharedModelTable,
+} from "./src/models.mjs"
 import { forwardChat, modelsResponse, fresherCredential } from "./src/gateway.mjs"
 import { importFromClient, refreshAccount } from "./src/auth.mjs"
 import { beginBrowserLogin } from "./src/browser-login.mjs"
@@ -18,8 +24,10 @@ import { buildUsage, usageError } from "./src/usage.mjs"
 import { CODES, upstreamError, errorResponseOf } from "./src/errors.mjs"
 import { credentialOf, uidOf, deviceIdOf } from "./src/identity.mjs"
 import { withTimeout } from "./src/http.mjs"
+import { EXPORT_ACTION_ID, exportAccountsAction, withExportAction } from "./src/export-accounts.mjs"
 
 const LEDGER_TIMEOUT_MS = 4000
+const LEDGER_CACHE_TTL_MS = 60_000
 
 function usageErrorFrom(error) {
   const status = Number(error?.status) || 0
@@ -171,12 +179,10 @@ const createLocalIdentityStore = () => {
 
 const defaultLocalIdentityStore = createLocalIdentityStore()
 
-const DEFAULT_MAX_CONCURRENCY = 64
-
 export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
   const asked = Number(options?.maxConcurrency)
   const maxConcurrency =
-    Number.isInteger(asked) && asked > 0 ? Math.min(asked, 1000) : DEFAULT_MAX_CONCURRENCY
+    Number.isInteger(asked) && asked > 0 ? Math.min(asked, 1000) : MAX_CONCURRENCY
 
   const localReaders = {
     ...READERS,
@@ -185,20 +191,35 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
       : {}),
   }
   const localIdentityStore = createLocalIdentityStore()
+  let ledgerCache = null
+
+  const ledgerFor = async ({ credential, uid, deviceId, signal }) => {
+    const at = Date.now()
+    if (ledgerCache && ledgerCache.uid === uid && at - ledgerCache.at < LEDGER_CACHE_TTL_MS) {
+      return ledgerCache.value
+    }
+    const value = await fetchPointLedger({
+      credential,
+      uid,
+      deviceId,
+      signal: withTimeout(signal, LEDGER_TIMEOUT_MS),
+    })
+    ledgerCache = { uid, at, value }
+    return value
+  }
 
   return {
     config: async (cfg) => {
       cfg.provider ??= {}
-      const PROVIDER_WEBSITE = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).magpie.providers.xiaoyiwork.website
       const own = cfg.provider[PROVIDER] ?? {}
       cfg.provider[PROVIDER] = {
         ...own,
         name: own.name ?? PROVIDER_NAME,
         npm: own.npm ?? SDK,
         api: own.api ?? API_BASE,
-        models: { ...staticModelTable(), ...(own.models ?? {}) },
         searches: own.searches ?? false,
         website: own.website ?? PROVIDER_WEBSITE,
+        ...(own.models ? { models: own.models } : {}),
       }
     },
 
@@ -266,7 +287,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
             }
 
             if (method === "GET" && /(?:^|\/)models\/?$/.test(path)) {
-              return modelsResponse(providerModelTable())
+              return modelsResponse(sharedModelTable())
             }
 
             if (!(method === "POST" && /\/chat\/completions\/?$/.test(path))) {
@@ -316,7 +337,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
         const auth = await localIdentityStore.withLocalIdentity(await getAuth(), localReaders)
         const credential = credentialOf(auth, "access")
         const uid = uidOf(auth)
-        if (!credential || !uid) return usageError("小艺Work 未登录")
+        if (!credential || !uid) return withExportAction(usageError("小艺Work 未登录"))
 
         const deviceId = deviceIdOf(auth)
         const billingOf = (snapshot) =>
@@ -329,12 +350,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
         try {
           const [billing, ledgerOutcome] = await Promise.allSettled([
             billingOf(auth),
-            fetchPointLedger({
-              credential,
-              uid,
-              deviceId,
-              signal: withTimeout(opts?.signal, LEDGER_TIMEOUT_MS),
-            }),
+            ledgerFor({ credential, uid, deviceId, signal: opts?.signal }),
           ])
 
           const entitlement403 = (err) => Number(err?.upstreamStatus) === 403
@@ -357,30 +373,56 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
           }
 
           if (outcome.status === "rejected") {
-            return usageErrorFrom(outcome.reason)
+            return withExportAction(usageErrorFrom(outcome.reason))
           }
 
           const ledger = ledgerOutcome.status === "fulfilled" ? ledgerOutcome.value : null
-          return buildUsage(outcome.value, { accountId: used?.accountId ?? auth?.accountId, ledger })
+          return withExportAction(
+            buildUsage(outcome.value, { accountId: used?.accountId ?? auth?.accountId, ledger }),
+          )
         } catch (e) {
-          return usageErrorFrom(e)
+          return withExportAction(usageErrorFrom(e))
         }
       },
 
+      async action(_getAuth, _provider, actionOptions = {}) {
+        return exportAccountsAction({
+          ...actionOptions,
+          id: actionOptions?.id ?? EXPORT_ACTION_ID,
+          providers: [PROVIDER],
+          home: options.homeDirectory,
+        })
+      },
     },
 
     provider: {
       id: PROVIDER,
 
-      async models() {
-        return providerModelTable()
+      async models(_fallback, { auth: currentAuth, signal } = {}) {
+        const snapshot = await localIdentityStore.withLocalIdentity(currentAuth, localReaders)
+        const credential = credentialOf(snapshot, "access")
+        const uid = uidOf(snapshot)
+        if (!credential || !uid) {
+          throw upstreamError("小艺Work 还没有登录凭据，读不到模型目录：请先完成一次登录", 401, {
+            code: CODES.signInRequired,
+          })
+        }
+        const table = await fetchModelTable({
+          credential,
+          uid,
+          deviceId: deviceIdOf(snapshot),
+          signal,
+        })
+        installModelTable(table)
+        return table
       },
     },
-
   }
 }
 
 export const _internal = Object.freeze({
   withLocalIdentity: defaultLocalIdentityStore.withLocalIdentity,
   localIdentityCache: defaultLocalIdentityStore.cache,
+  modelEntryOf,
+  resolveModelId,
 })

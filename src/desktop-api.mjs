@@ -246,7 +246,7 @@ export async function fetchRemoteModels({ credential, uid, deviceId, signal }) {
     "模型目录",
   )
   assertVendorOk(body, "模型目录")
-  return { ok: true }
+  return body
 }
 
 export async function fetchBilling({ credential, uid, deviceId, signal }) {

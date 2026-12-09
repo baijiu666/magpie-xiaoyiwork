@@ -14,19 +14,19 @@
 |---|---|---|---|
 | 入口解析 + 单函数导出 | `entries()` 依次尝试 `exports["./server"]` → `main` → `exports["."]` → 目录 `index.*`；每个函数导出都是一个插件（§1.3/§1.4） | `main` / `exports` 都指向 `index.mjs`；只导出 `XiaoyiWorkPlugin`（工厂）与 `_internal`（冻结对象） | 多导出一个 helper 会让宿主当第二个插件加载 |
 | `_internal` 形状 | 必须是对象、不能带 `server` 键（§1.4） | `Object.freeze({ withLocalIdentity, localIdentityCache })`（测试缝：清缓存 / 换时钟 / 注入）；helper 全在 `src/` | 冻结只读；`servers()` 不会误收 |
-| 工厂签名 / 并发 | `async (_ctx = {}, options = {}) => ({...})`；`options` 是 JSON（§1.4） | 默认 `auth.maxConcurrency = 64`；`options.maxConcurrency` 为 1–1000 的整数时覆盖，>1000 夹到 1000，其余非法值回退 64 | 宿主不保证传参；默认值必须与 `package.json.magpie.maxConcurrency` 一致 |
+| 工厂签名 / 并发 | `async (_ctx = {}, options = {}) => ({...})`；`options` 是 JSON（§1.4） | 默认 `auth.maxConcurrency = 16`（阶梯实测前一档）；`options.maxConcurrency` 为 1–1000 的整数时覆盖，>1000 夹到 1000，其余非法值回退 16 | 宿主不保证传参；默认值从 `package.json` 同源读取 |
 | `package.json.name` / `files` | name 必须是 npm slug；files 影响 npm 打包面（§1.2） | `magpie-xiaoyiwork`；已包含 `index.mjs` / `src` / `scripts` / `README` / `AGENTS` / `CHANGELOG` / `LICENSE` / `NOTICE` / `registry-entry.json` | 路径安装不看 files，npm/git 安装靠它 |
 | `magpie.icon` | `iconOf` 只认 `https://` 或 `data:image/`，长度 ≤ `3 << 19`（§1.2） | 客户端 RT_ICON 256×256 的 `data:image/png;base64,…`，与 `auth.icon`、`registry-entry.json.icon` 逐字相同 | 宿主读 `auth.icon`，再回退 `package.json`；registry 图标只是市场条目约定 |
-| `magpie.name` / `maxConcurrency` | 0.1.4656 的 `magpie` 段只读 `icon` / `maxConcurrency` / `maxAccounts`（§1.2、§9 #3/#13） | `"name": "小艺Work"`（与 `PROVIDER_NAME` 一致）但文档不依赖；`maxConcurrency: 64`（本机实测安全值，不是厂商承诺） | 用户改 provider 设置或插件 options 时行为可预期 |
+| `magpie.name` / `maxConcurrency` | 0.1.4656 的 `magpie` 段只读 `icon` / `maxConcurrency` / `maxAccounts`（§1.2、§9 #3/#13） | `"name": "小艺Work"`（与 `PROVIDER_NAME` 一致）但文档不依赖；`maxConcurrency: 16`（2026-11-22 阶梯实测，N=32 起 p95 翻倍，按规则取前一档） | 用户改 provider 设置或插件 options 时行为可预期 |
 | `registry-entry.json` | 宿主**完全不读**，只用于提交 registry（§1.5、§9 #14） | 已写 `package` / `name` / `providers` / `summary` / `icon` | 写错不会让插件坏，但 registry 条目要能看 |
 
 ## 二、`config(cfg)`
 
 | 契约点 | 契约原状（出处） | 本插件做法 | 为什么 |
 |---|---|---|---|
-| 不能“已有就 return” | 跑 `config` 前，宿主把 `cfg.provider[<id>]` 换成用户自己那份（没有就删），再调钩子（§2.1） | `cfg.provider ??= {}`；逐字段 `??=` 补齐 `name` / `npm` / `api` / `models` / `searches` | 看到的“已有”几乎总是用户那份，可能只有 `name`；return 会让 provider 永远缺字段 |
-| 静态模型表必须非空 | `models` 未登录时也必须有内容，否则界面显示 `0 models`（§2.1） | `staticModelTable()` 返回 8 条（`src/models.mjs`） | 未导入账号也能看到模型 |
-| 用户条目优先 | `models` 取并集，用户写的覆盖插件；可用 `disabled:true` 关掉某条（§2.1） | `models: { ...staticModelTable(), ...(own.models ?? {}) }` | 用户对单条模型的开关/覆盖不被插件覆盖 |
+| 不能“已有就 return” | 跑 `config` 前，宿主把 `cfg.provider[<id>]` 换成用户自己那份（没有就删），再调钩子（§2.1） | `cfg.provider ??= {}`；逐字段 `??=` 补齐 `name` / `npm` / `api` / `searches` / `website` | 看到的“已有”几乎总是用户那份，可能只有 `name`；return 会让 provider 永远缺字段 |
+| 模型目录来源 | `models` 由 `provider.models` 每账号返回；`config` 不写目录（§2.1） | `config` 不写 `models`；目录由 `provider.models` 运行时拉取（10 分钟缓存），失败抛错 | 目录会变（2026-12-09 已从 8 条变 10 条），静态表必然过期 |
+| 用户条目优先 | 用户写的 `models` 原样保留（§2.1） | `config` 只透传 `own.models`，不合并静态表 | 用户对单条模型的覆盖不被插件改写 |
 | `searches` / `npm` / `api` | `searches:true` = 上游自己会联网检索；`npm` 选 SDK，`api` 是默认 base（§2.1） | `searches:false`；`@ai-sdk/openai-compatible` + `…/celia/v1/sse-api` | 网关不代做联网检索；它是 OpenAI 兼容 chat/completions，只有 SSE |
 
 ## 三、`auth.methods`（登录）
@@ -76,25 +76,25 @@
 | 契约点 | 契约原状（出处） | 本插件做法 | 为什么 |
 |---|---|---|---|
 | 第三个参数 | 只有宿主给了 `signal` 才传第三个参数（§2.5） | `async usage(getAuth, _provider, opts = {})`，用 `opts?.signal`；账本查询用 `AbortSignal.any([timeout(4s), signal])` | 不解构 `{signal}` 会在宿主不传时炸；账本也要能被取消 |
-| 顶层 / 窗口 `balance` | 顶层 `balance` **只认字符串**；窗口 `balance` **只认数字**（§2.5、§9 #17/#18） | 有窗口时不发顶层 `balance`；进度条窗口发 `used`/`amount`/`limit`（数字）+ `display`（字符串）；降级窗口发 `balance`（数字） | 有窗口时顶层是重复信息；类型必须与宿主读取一致 |
-| 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5）；`used` 是 0–100 的百分数 | `amount = clamp(本期发放 − 余额, 0, limit)`，`used = round(amount / limit × 10000) / 100`，`limit = max(本期发放, 余额)`；本账号 `used 0`、`amount 0 / 200` | 分母来自厂商账本发放记录（`order/operate`，不带 `mediaIds`），不是「总量=剩余」的假分母；`used` 发绝对值会让宿主把进度条画到 20000% |
+| 顶层 / 窗口 `balance` | 顶层 `balance` **只认字符串**；窗口 `balance` **只认数字**（§2.5、§9 #17/#18） | 有窗口时不发顶层 `balance`；进度条窗口发 `used`/`amount`/`limit`（数字）+ `display`（字符串）；没有分母时发 `{name, display}` 文字窗口，不给 `balance` | 宿主会给 `balance` 加「剩余」前缀；只有余额时不该画条 |
+| 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5）；`used` 是 0–100 的百分数 | `amount = clamp(本期发放 − 余额, 0, limit)`，`used = round(amount / limit × 10000) / 100`，`limit = max(本期发放, 余额)`；本账号余额 0、本期发放 200 → `used 100`、`amount 200 / 200` | 分母来自厂商账本发放记录（`order/operate`，不带 `mediaIds`），不是「总量=剩余」的假分母；`used` 发绝对值会让宿主把进度条画到 20000% |
 | `used: null` / `windows: []` | 缺 `used` 不是 0；空数组合法（§2.5、§9 #1） | 进度条窗口显式给 `used`（可以是真实的 0）；降级窗口不给；只有错误卡片才是 `[]` | 0 是真实的 0%，不是「没说」 |
 | 上游没说余额 | 不要报 0；给 `aside` 或 `error`（§2.5） | 拿不到就 `usageError(message)` → `{error, windows: []}` | “不知道”不是“余额是 0” |
 | 401 / 403 的区分 | 契约只定义 `signIn` 取值，不规定何时标账号 | billing 401 先采纳本机「同 uid 且更新」的票重试一次（与聊天路径同策略）；`http.mjs` 把 401/403 的原始状态保留在 `upstreamStatus` 上，403 视为权益/权限 → `usageError`（不写 `signIn`） | 客户端刚换票时不该把账号标成待登录；权益 403 换票也救不回来 |
 | `signIn` / 时间 / 多窗口 | 只认 `expired` / `kept` / `renewed`；`when()` 只收 ISO / 秒 / 毫秒；可以多窗口（§2.5） | `usageError` 只透传三个值；**不产出任何时间字段**；只发一条「点数」窗口 | `expireTime` / `有效期至` 都不是额度重置时刻；拆套餐只会暗示第二份额度 |
-| 账本查询失败 | 契约不要求额度查询附带账本 | `fetchPointLedger` 4 秒硬超时；任何失败都 `ledger:null` → 钱包窗口；`fetchBilling` 成功就仍返回卡片 | 补分母是锦上添花，不能拖垮余额卡 |
+| 账本查询失败 | 契约不要求额度查询附带账本 | `fetchPointLedger` 4 秒硬超时、60 秒缓存；任何失败都 `ledger:null` → 文字窗口；`fetchBilling` 成功就仍返回卡片 | 补分母是锦上添花，不能拖垮余额卡 |
 
 ## 七、`provider.models` 与模型条目
 
 | 契约点 | 契约原状（出处） | 本插件做法 | 为什么 |
 |---|---|---|---|
-| 每账号一次 / 不返回空表 | 每账号调一次，返回 `{[modelId]: Model}`；失败应抛错或回退（§2.7） | 不拉远端目录；每次新建静态表的 8 条 | `gray` 不是门控；远端目录只会把列表变窄并加一次延迟 |
+| 每账号一次 / 不返回空表 | 每账号调一次，返回 `{[modelId]: Model}`；失败应抛错或回退（§2.7） | 每账号调目录接口，返回 10 分钟缓存的表；目录为空或接口失败抛错 | `gray` 不是门控；目录是唯一事实来源 |
 | Model 形状 | 返回值原样当 OpenCode Model 用；要写 `api` / `capabilities` / `cost` / `limit` / `status`（§2.7/§2.11） | 每条都有 `api:{id,url,npm}`、`capabilities.*`、`cost`、`limit`、`status:"active"` | 缺 `api` 会让 SDK/协议解析退化；缺 `capabilities` 能力静默为假 |
 | 两套形状 / 思考档位 | `config` 路径读顶层 `reasoning`/`attachment`/`tool_call`/`modalities`；`provider.models` 路径读 `capabilities.*`；宿主会按 models.dev 同名 id 借档位（§2.11、§9 #12） | 两套同时写；所有思考模型 `reasoning:true`；只有 DeepSeek-V4.1 声明 `none`/`high` 两档 `variants`，其余不声明 | 能力位按官网；只有网关实测有效的 `thinking.type` 才暴露开关，避免假旋钮。**档位名必须落在宿主词表 `none\|min\|minimal\|low\|medium\|high\|xhigh\|max\|fast\|priority` 内**——写 off/on 会被宿主静默丢弃（api-map §2.1 修正节） |
-| 五个模态键 | `capabilities.input` / `output` 的 `text/image/audio/video/pdf` 必须显式布尔（§2.11） | 十个键全给；`image` 按实网探测的 4 个模型为 true；audio/video/pdf 全 false | 省略会让宿主拿 models.dev 同名模型投票误判 |
+| 五个模态键 | `capabilities.input` / `output` 的 `text/image/audio/video/pdf` 必须显式布尔（§2.11） | 十个键全给；`image` = 目录 `input` 声明或实网探测（5 个为 true）；audio/video/pdf 全 false | 省略会让宿主拿 models.dev 同名模型投票误判 |
 | key = 上游 id | `info()` 用 `m.id ?? was?.api.id ?? key`；**没有 `apiId`**（§2.11、§9 #2/#16） | key 与 `id` 都是上游 `modelValue`，不写 `apiId` | `apiId` 是死字段；key 不是上游 id 会让请求打错模型 |
 | `limit` | 拿不到就写保守估计并注明来源（§2.11） | context 按官网目标与本机实测交集；output 按官网规格；逐模型见 api-map §0.1 | 厂商目录没有 context/output 字段；上限由 token 数决定（不是 body 字节数，见 api-map §0.1 修正节），不能直接写厂商窗口 |
-| `rate` / `cost` / `free` / `status` | `rateOf` 认数字或 `"x0.5"`；拿不到美元价就全 0；只有厂商明确 0 才写 `free`（§2.11） | `rate` 取「消耗Nx」：`0`/`0.8`/`1`/`8`/`13`；`cost` 全 0；不写 `free`；全部 `active` | 上游按点数结算；免费额度是账号级 freePoints |
+| `rate` / `cost` / `free` / `status` | `rateOf` 认数字或 `"x0.5"`；拿不到美元价就全 0；只有厂商明确 0 才写 `free`（§2.11） | `rate` 解析 `aiPointConsumptionRatio`（`0.8`/`1`/`5`/`8`/`13`）；没有该字段就不写 `rate`；`cost` 全 0；不写 `free`；全部 `active` | 上游按点数结算；免费额度是账号级 freePoints |
 | 别名 / `given.models` | 没有别名钩子；宿主传的是 JSON 副本，只有返回同一引用才算“回退”（§2.7/§2.11） | `resolveModelId()` 收上游 id / 显示名 / `auto`，认不出原样返回；忽略 `given`，每次新建对象 | 网关对未知 model 也 200，插件不该假装认识或悄悄改写 |
 
 ## 八、错误码与状态码

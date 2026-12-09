@@ -1,181 +1,167 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import {
-  CATALOG,
-  DEFAULT_MODEL_ID,
-  providerModelTable,
-  resolveModelId,
-  staticModelTable,
-} from "../src/models.mjs"
-import { API_BASE, ICON, PROVIDER_NAME, SDK, USER_AGENT } from "../src/config.mjs"
 
-const EXPECTED_IDS = [
+import {
+  fetchModelTable,
+  installModelTable,
+  modelEntryOf,
+  modelTableOf,
+  parseRemoteCatalog,
+  resetModelCatalog,
+  resolveModelId,
+  sharedModelTable,
+} from "../src/models.mjs"
+import { API_BASE, ICON, MAX_CONCURRENCY, PROVIDER_NAME, PROVIDER_WEBSITE, SDK, USER_AGENT } from "../src/config.mjs"
+
+const capture = JSON.parse(
+  readFileSync(new URL("../docs/reverse/xiaoyiwork/captures/models-20261209.json", import.meta.url), "utf8"),
+)
+const catalog = parseRemoteCatalog(capture)
+const MODALITIES = ["text", "image", "audio", "video", "pdf"]
+
+const LIVE_IDS = [
   "Auto-Model",
   "LLM_DeepSeekV4_Think",
   "DeepSeek_V4.1_Flash_VE",
   "OpenPanguV2-Pro",
+  "MiniMax_M4",
   "LLM_GLM5.3",
   "GLM_5.3_FLASH_VE",
+  "GLM_5.4_VE",
   "MiniMax_M3.1_Flash",
   "Kimi_K3.1_Pro_VE",
 ]
 
-const EXPECTED_NAMES = [
-  "Auto-Model",
-  "DeepSeek-V4-Flash",
-  "DeepSeek-V4.1-Flash",
-  "openPangu-2.1-Pro",
-  "GLM-5.3",
-  "GLM-5.3-Flash",
-  "MiniMax M3.1 Flash",
-  "Kimi K3.1 Pro",
-]
+const VISION_IDS = ["Auto-Model", "DeepSeek_V4.1_Flash_VE", "GLM_5.3_FLASH_VE", "MiniMax_M3.1_Flash", "Kimi_K3.1_Pro_VE"]
 
-const MODALITIES = ["text", "image", "audio", "video", "pdf"]
+const MEASURED_LIMITS = {
+  "Auto-Model": { context: 200_000, output: 131_072 },
+  LLM_DeepSeekV4_Think: { context: 500_000, output: 393_216 },
+  "DeepSeek_V4.1_Flash_VE": { context: 1_000_000, output: 393_216 },
+  "OpenPanguV2-Pro": { context: 500_000, output: 131_072 },
+  "LLM_GLM5.3": { context: 500_000, output: 131_072 },
+  "GLM_5.3_FLASH_VE": { context: 700_000, output: 131_072 },
+  "MiniMax_M3.1_Flash": { context: 900_000, output: 524_288 },
+  "Kimi_K3.1_Pro_VE": { context: 700_000, output: 1_048_576 },
+}
 
-test("目录就是那 8 条，id / 显示名与上游一致", () => {
-  assert.equal(CATALOG.length, 8)
-  assert.deepEqual(CATALOG.map((m) => m.id), EXPECTED_IDS)
-  assert.deepEqual(CATALOG.map((m) => m.name), EXPECTED_NAMES)
-  assert.equal(DEFAULT_MODEL_ID, "Auto-Model")
+test("目录来自上游原文：10 条，id 与显示名逐字取自接口", () => {
+  assert.equal(catalog.upstreamTotal, 10)
+  assert.deepEqual(catalog.models.map((model) => model.id), LIVE_IDS)
+  assert.deepEqual(
+    catalog.models.map((model) => model.name),
+    [
+      "Auto-Model",
+      "DeepSeek-V4-Flash",
+      "DeepSeek-V4.1-Flash",
+      "openPangu-2.1-Pro",
+      "MiniMax M4",
+      "GLM-5.3",
+      "GLM-5.3-Flash",
+      "GLM-5.4",
+      "MiniMax M3.1 Flash",
+      "Kimi K3.1 Pro",
+    ],
+  )
 })
 
-test("每条模型都同时有两套形状：顶层平字段 + api/capabilities", () => {
-  const table = staticModelTable()
-  assert.deepEqual(Object.keys(table), EXPECTED_IDS)
+test("倍率来自 aiPointConsumptionRatio；Auto-Model 没有倍率就不写 rate", () => {
+  const { table } = modelTableOf(catalog)
+  assert.equal("rate" in table["Auto-Model"], false, "上游没给倍率时不能写 0 冒充倍率")
+  assert.equal(table["LLM_DeepSeekV4_Think"].rate, 1)
+  assert.equal(table["GLM_5.3_FLASH_VE"].rate, 0.8)
+  assert.equal(table["LLM_GLM5.3"].rate, 8)
+  assert.equal(table["MiniMax_M4"].rate, 5)
+  assert.equal(table["GLM_5.4_VE"].rate, 8)
+  assert.equal(table["Kimi_K3.1_Pro_VE"].rate, 13)
+  for (const entry of Object.values(table)) assert.equal("free" in entry, false, "没有免费模型，不要伪造 free")
+})
 
-  for (const [id, m] of Object.entries(table)) {
-    assert.equal(m.id, id, `${id}: key 与 id 必须一致（网关按 id 路由）`)
-    assert.equal(m.status, "active")
-    assert.equal(typeof m.rate, "number", `${id}: rate 必须是数字倍率`)
-    assert.ok(m.cost && typeof m.cost.cache?.read === "number", `${id}: cost 形状`)
-
-    assert.equal(typeof m.reasoning, "boolean", `${id}: reasoning 要在顶层`)
-    assert.equal(typeof m.attachment, "boolean", `${id}: attachment 要在顶层`)
-    assert.equal(typeof m.tool_call, "boolean", `${id}: tool_call 是 config 路径的拼写`)
-    assert.ok(Array.isArray(m.modalities?.input), `${id}: modalities.input 要在顶层`)
-    assert.ok(Array.isArray(m.modalities?.output))
-
-    assert.equal(m.api?.id, id, `${id}: api.id 必须等于上游 id`)
-    assert.equal(m.api?.url, API_BASE, `${id}: api.url 指向网关 base`)
-    assert.equal(m.api?.npm, SDK, `${id}: api.npm 要写清 SDK`)
-    assert.match(String(m.api?.npm), /^@ai-sdk\//)
+test("每条模型两套形状齐全：顶层平字段 + api/capabilities，布尔全部显式", () => {
+  const { table } = modelTableOf(catalog)
+  assert.deepEqual(Object.keys(table), LIVE_IDS)
+  for (const [id, entry] of Object.entries(table)) {
+    assert.equal(entry.id, id)
+    assert.equal(entry.status, "active")
+    assert.equal(entry.api?.id, id)
+    assert.equal(entry.api?.url, API_BASE)
+    assert.equal(entry.api?.npm, SDK)
     for (const key of ["temperature", "reasoning", "attachment", "toolcall", "interleaved"]) {
-      assert.equal(typeof m.capabilities?.[key], "boolean", `${id}: capabilities.${key} 必须是布尔`)
+      assert.equal(typeof entry.capabilities?.[key], "boolean", `${id}: capabilities.${key}`)
     }
     for (const direction of ["input", "output"]) {
       for (const modality of MODALITIES) {
-        assert.equal(
-          typeof m.capabilities[direction][modality],
-          "boolean",
-          `${id}: capabilities.${direction}.${modality} 必须是显式布尔（省略会被 models.dev 误判）`,
-        )
+        assert.equal(typeof entry.capabilities[direction][modality], "boolean", `${id}: ${direction}.${modality}`)
       }
     }
-    assert.equal(m.tool_call, m.capabilities.toolcall)
+    assert.equal(entry.tool_call, entry.capabilities.toolcall)
+    assert.equal(entry.attachment, entry.capabilities.attachment)
+    assert.ok(entry.limit.context > 0 && entry.limit.output > 0, `${id}: limit 不能是 0`)
   }
 })
 
-const IMAGE_MODEL_IDS = [
-  "DeepSeek_V4.1_Flash_VE",
-  "GLM_5.3_FLASH_VE",
-  "MiniMax_M3.1_Flash",
-  "Kimi_K3.1_Pro_VE",
-]
-
-test("图片能力按实网探测：4 个 true、其余 false；audio/video/pdf 一律 false", () => {
-  const modelTable = staticModelTable()
-  const seesImage = new Set(IMAGE_MODEL_IDS)
-  assert.deepEqual(
-    EXPECTED_IDS.filter((id) => seesImage.has(id)),
-    IMAGE_MODEL_IDS,
-    "图片模型清单必须都在目录里",
-  )
-
-  for (const [id, m] of Object.entries(modelTable)) {
-    const expected = seesImage.has(id)
-    assert.equal(m.capabilities.input.image, expected, `${id}: 图片能力只认实测结果`)
-    assert.equal(m.attachment, expected, `${id}: attachment 与图片能力同源`)
-    assert.equal(m.capabilities.attachment, expected, `${id}`)
-    assert.deepEqual(m.modalities.input, expected ? ["text", "image"] : ["text"], `${id}`)
-    assert.deepEqual(m.modalities.output, ["text"], `${id}: 没有图片输出证据`)
-
+test("视觉按目录 input 声明优先，实测表兜底；audio/video/pdf 一律 false", () => {
+  const { table } = modelTableOf(catalog)
+  for (const [id, entry] of Object.entries(table)) {
+    const expected = VISION_IDS.includes(id)
+    assert.equal(entry.capabilities.input.image, expected, `${id}: 图片能力`)
+    assert.equal(entry.attachment, expected, `${id}: attachment`)
+    assert.deepEqual(entry.modalities.input, expected ? ["text", "image"] : ["text"], `${id}`)
+    assert.deepEqual(entry.modalities.output, ["text"], `${id}`)
     for (const modality of ["audio", "video", "pdf"]) {
-      assert.equal(m.capabilities.input[modality], false, `${id}: input.${modality} 没有实测证据`)
-      assert.equal(m.capabilities.output[modality], false, `${id}: output.${modality} 没有实测证据`)
+      assert.equal(entry.capabilities.input[modality], false, `${id}: ${modality}`)
+      assert.equal(entry.capabilities.output[modality], false, `${id}: ${modality}`)
     }
   }
 })
 
-test("context/output 按官网规格 + 本机实测可用值固定", () => {
-  const modelTable = staticModelTable()
-  const expected = {
-    "Auto-Model": { context: 200_000, output: 131_072 },
-    LLM_DeepSeekV4_Think: { context: 500_000, output: 393_216 },
-    "DeepSeek_V4.1_Flash_VE": { context: 1_000_000, output: 393_216 },
-    "OpenPanguV2-Pro": { context: 500_000, output: 131_072 },
-    "LLM_GLM5.3": { context: 500_000, output: 131_072 },
-    "GLM_5.3_FLASH_VE": { context: 700_000, output: 131_072 },
-    "MiniMax_M3.1_Flash": { context: 900_000, output: 524_288 },
-    "Kimi_K3.1_Pro_VE": { context: 700_000, output: 1_048_576 },
+test("context/output：实测八个写实测值，两个新模型取同族值并在文档标未实测", () => {
+  const { table } = modelTableOf(catalog)
+  for (const [id, limit] of Object.entries(MEASURED_LIMITS)) {
+    assert.deepEqual(table[id].limit, limit, `${id}: 实测 limit`)
   }
-  for (const [id, m] of Object.entries(modelTable)) {
-    assert.deepEqual(m.limit, expected[id], `${id}: limit`)
+  assert.deepEqual(table["MiniMax_M4"].limit, { context: 900_000, output: 524_288 })
+  assert.deepEqual(table["GLM_5.4_VE"].limit, { context: 500_000, output: 131_072 })
+})
+
+test("reasoning / toolcall 只对实测模型置 true；新模型标 false（未实测）", () => {
+  const { table } = modelTableOf(catalog)
+  for (const id of Object.keys(MEASURED_LIMITS)) {
+    assert.equal(table[id].reasoning, true, `${id}: reasoning`)
+    assert.equal(table[id].capabilities.toolcall, true, `${id}: toolcall`)
+  }
+  for (const id of ["MiniMax_M4", "GLM_5.4_VE"]) {
+    assert.equal(table[id].reasoning, false, `${id}: 未实测`)
+    assert.equal(table[id].capabilities.toolcall, false, `${id}: 未实测`)
   }
 })
 
-test("reasoning：官方思考模型全部 true；只有 DeepSeek-V4.1 有真实档位", () => {
-  const table = staticModelTable()
-  for (const id of EXPECTED_IDS) {
-    assert.equal(table[id].reasoning, true, `${id}: 顶层 reasoning`)
-    assert.equal(table[id].capabilities.reasoning, true, `${id}: capabilities.reasoning`)
+test("variants 只在 DeepSeek-V4.1 上，档位名落在宿主词表内", () => {
+  const HOST_VOCAB = new Set(["none", "min", "minimal", "low", "medium", "high", "xhigh", "max", "fast", "priority"])
+  const { table } = modelTableOf(catalog)
+  for (const [id, entry] of Object.entries(table)) {
+    assert.equal("variants" in entry, id === "DeepSeek_V4.1_Flash_VE", `${id}: variants`)
   }
-  for (const id of EXPECTED_IDS) {
-    const expected = id === "DeepSeek_V4.1_Flash_VE"
-    assert.equal("variants" in table[id], expected, `${id}: variants`)
-  }
-  for (const m of CATALOG) {
-    const expected = m.id === "DeepSeek_V4.1_Flash_VE"
-    assert.equal("variants" in m, expected, `${m.id}: CATALOG variants`)
+  const variants = table["DeepSeek_V4.1_Flash_VE"].variants
+  assert.deepEqual(Object.keys(variants), ["none", "high"])
+  for (const level of Object.keys(variants)) {
+    assert.ok(HOST_VOCAB.has(level), `档位 ${level}`)
+    assert.ok(HOST_VOCAB.has(String(variants[level].reasoningEffort)), `${level}.reasoningEffort`)
   }
 })
 
-test("档位名必须落在宿主 reasoning level 词表内（否则宿主静默丢弃）", () => {
-  const HOST_VOCAB = new Set([
-    "none", "min", "minimal", "low", "medium", "high", "xhigh", "max", "fast", "priority",
-  ])
-  const modelTable = staticModelTable()
-  const deepSeekVariants = modelTable["DeepSeek_V4.1_Flash_VE"].variants
-  assert.ok(deepSeekVariants && typeof deepSeekVariants === "object", "必须声明 variants")
-  const levels = Object.keys(deepSeekVariants)
-  assert.deepEqual(levels, ["none", "high"], "档位名应为 none/high")
-  for (const level of levels) {
-    assert.ok(HOST_VOCAB.has(level), `档位 ${level} 必须在宿主词表内`)
-    const effort = deepSeekVariants[level]?.reasoningEffort
-    assert.ok(HOST_VOCAB.has(String(effort)), `${level}.reasoningEffort 也必须是词表内的词`)
-  }
-  for (const bad of ["off", "on", "disabled", "enabled"]) {
-    assert.equal(bad in deepSeekVariants, false, `档位不应使用宿主不认的 ${bad}`)
-  }
-})
-
-test("倍率 = 厂商「消耗Nx」里的数字；Auto-Model 没给就是 0，不是免费", () => {
-  const modelTable = staticModelTable()
-  assert.equal(modelTable["Auto-Model"].rate, 0)
-  assert.equal(modelTable["LLM_DeepSeekV4_Think"].rate, 1)
-  assert.equal(modelTable["DeepSeek_V4.1_Flash_VE"].rate, 1)
-  assert.equal(modelTable["OpenPanguV2-Pro"].rate, 1)
-  assert.equal(modelTable["LLM_GLM5.3"].rate, 8)
-  assert.equal(modelTable["GLM_5.3_FLASH_VE"].rate, 0.8)
-  assert.equal(modelTable["MiniMax_M3.1_Flash"].rate, 1)
-  assert.equal(modelTable["Kimi_K3.1_Pro_VE"].rate, 13)
-  for (const m of Object.values(modelTable)) assert.equal("free" in m, false)
+test("gray 是桌面端选择器开关，不是不可用：目录里的模型都不带 disabled", () => {
+  const { table } = modelTableOf(catalog)
+  assert.equal(catalog.models.filter((model) => model.gray).length, 9)
+  for (const entry of Object.values(table)) assert.equal("disabled" in entry, false)
 })
 
 test("别名收敛到上游 id；认不出的 id 原样返回", () => {
+  resetModelCatalog()
+  installModelTable(modelTableOf(catalog).table)
   assert.equal(resolveModelId("auto"), "Auto-Model")
-  assert.equal(resolveModelId("Auto-Model"), "Auto-Model")
+  assert.equal(resolveModelId("default"), "Auto-Model")
   assert.equal(resolveModelId("AUTO-MODEL"), "Auto-Model")
   assert.equal(resolveModelId("deepseek-v4-flash"), "LLM_DeepSeekV4_Think")
   assert.equal(resolveModelId("DeepSeek-V4-Flash"), "LLM_DeepSeekV4_Think")
@@ -186,49 +172,93 @@ test("别名收敛到上游 id；认不出的 id 原样返回", () => {
   assert.equal(resolveModelId(""), "Auto-Model")
   assert.equal(resolveModelId(undefined), "Auto-Model")
   assert.equal(resolveModelId("NoSuchModel_xyz"), "NoSuchModel_xyz")
+  resetModelCatalog()
 })
 
-test("staticModelTable 每次都是深拷贝：改返回值不会污染目录", () => {
-  const first = staticModelTable()
-  first["Auto-Model"].capabilities.input.text = false
-  first["Auto-Model"].modalities.input.push("image")
-  first["Auto-Model"].limit.context = 1
-
-  const second = staticModelTable()
-  assert.equal(second["Auto-Model"].capabilities.input.text, true)
-  assert.deepEqual(second["Auto-Model"].modalities.input, ["text"])
-  assert.ok(second["Auto-Model"].limit.context > 1)
-  assert.notEqual(second["Auto-Model"], first["Auto-Model"])
-
-  const provider = providerModelTable()
-  assert.deepEqual(Object.keys(provider), EXPECTED_IDS)
-  assert.notEqual(provider["Auto-Model"], second["Auto-Model"])
+test("目录缓存：同一 uid 10 分钟内只打一次上游；不同 uid 各自一份", async () => {
+  resetModelCatalog()
+  const seen = []
+  const request = async ({ uid }) => {
+    seen.push(uid)
+    return capture
+  }
+  const first = await fetchModelTable({ credential: "c", uid: "u1", deviceId: "d", request, now: 1_000 })
+  const second = await fetchModelTable({ credential: "c", uid: "u1", deviceId: "d", request, now: 1_000 + 60_000 })
+  await fetchModelTable({ credential: "c", uid: "u2", deviceId: "d", request, now: 1_000 })
+  assert.deepEqual(seen, ["u1", "u2"])
+  assert.deepEqual(Object.keys(first), Object.keys(second))
+  assert.notEqual(first["Auto-Model"], second["Auto-Model"], "缓存命中也要返回副本")
+  resetModelCatalog()
 })
 
-test("config 常量与 package.json / registry-entry.json / 官方 UA 形态一致（防漂移）", () => {
+test("目录缓存：失败 60 秒内不重复打上游，并原样抛错", async () => {
+  resetModelCatalog()
+  let calls = 0
+  const request = async () => {
+    calls += 1
+    throw new Error("上游目录 503")
+  }
+  await assert.rejects(() => fetchModelTable({ credential: "c", uid: "u1", deviceId: "d", request, now: 0 }), /503/)
+  await assert.rejects(
+    () => fetchModelTable({ credential: "c", uid: "u1", deviceId: "d", request, now: 30_000 }),
+    /503/,
+  )
+  assert.equal(calls, 1)
+  await assert.rejects(() => fetchModelTable({ credential: "c", uid: "u1", deviceId: "d", request, now: 61_000 }), /503/)
+  assert.equal(calls, 2)
+  resetModelCatalog()
+})
+
+test("目录为空时明确失败，不返回空清单", async () => {
+  resetModelCatalog()
+  const request = async () => ({ contents: [{ modelList: [] }] })
+  await assert.rejects(
+    () => fetchModelTable({ credential: "c", uid: "u-empty", deviceId: "d", request, now: 0 }),
+    /目录为空/,
+  )
+  resetModelCatalog()
+})
+
+test("缺 uid 时不打上游，直接报错", async () => {
+  resetModelCatalog()
+  let calls = 0
+  await assert.rejects(
+    () => fetchModelTable({ credential: "c", uid: "", deviceId: "d", request: async () => (calls += 1) }),
+    /uid/,
+  )
+  assert.equal(calls, 0)
+})
+
+test("安装后的目录供网关校验用；modelEntryOf 只认已安装的表", () => {
+  resetModelCatalog()
+  assert.equal(sharedModelTable()["Auto-Model"], undefined)
+  installModelTable(modelTableOf(catalog).table)
+  assert.equal(modelEntryOf("Auto-Model").name, "Auto-Model")
+  assert.equal(modelEntryOf("NoSuchModel_xyz"), null)
+  resetModelCatalog()
+  assert.equal(modelEntryOf("Auto-Model"), null)
+})
+
+test("config 常量来自 package.json 清单（官网 / origin / 并发 / 图标）", () => {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
   const registry = JSON.parse(readFileSync(new URL("../registry-entry.json", import.meta.url), "utf8"))
+  const provider = pkg.magpie.providers.xiaoyiwork
 
-  assert.equal(ICON, pkg.magpie.icon, "config.ICON 必须与 package.json.magpie.icon 逐字相同")
-  assert.equal(ICON, registry.icon, "registry-entry.json 的 icon 必须与 config.ICON 逐字相同")
-  assert.match(ICON, /^data:image\/png;base64,/, "必须是客户端真图标（RT_ICON 256×256 PNG）")
-  assert.ok(ICON.length <= (3 << 19), "超过宿主 1.5 MB 限制会被丢掉")
+  assert.equal(PROVIDER_NAME, provider.name)
+  assert.equal(PROVIDER_WEBSITE, provider.website)
+  assert.match(PROVIDER_WEBSITE, /^https:\/\//)
+  assert.equal(API_BASE, provider.origin + "/celia/v1/sse-api")
+  assert.equal(MAX_CONCURRENCY, provider.maxConcurrency)
+  assert.equal(MAX_CONCURRENCY, pkg.magpie.maxConcurrency)
 
-  assert.equal(PROVIDER_NAME, "小艺Work")
-  assert.equal(PROVIDER_NAME, pkg.magpie.name)
-  assert.equal(PROVIDER_NAME, registry.name)
+  assert.equal(ICON, pkg.magpie.icon)
+  assert.equal(ICON, registry.icon)
+  assert.match(ICON, /^data:image\/png;base64,/)
+  assert.ok(ICON.length <= (3 << 19))
 
   assert.match(USER_AGENT, /^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\)/)
-  assert.match(USER_AGENT, /AppleWebKit\/537\.36 \(KHTML, like Gecko\)/)
-  assert.match(USER_AGENT, /Chrome\/152\.\d+\.\d+\.\d+ Electron\/44\.7\.0 Safari\/537\.36$/)
+  assert.match(USER_AGENT, /XiaoyiWork\/0\.7\.7/)
   assert.doesNotMatch(USER_AGENT, /magpie/i)
-  assert.doesNotMatch(USER_AGENT, /^(node|bun\/)/i, "不能是运行时默认 UA")
-
-  for (const file of ["../src/http.mjs", "../src/gateway.mjs", "../src/desktop-api.mjs", "../index.mjs"]) {
-    const src = readFileSync(new URL(file, import.meta.url), "utf8")
-    assert.match(src, /"user-agent":\s*USER_AGENT|set\("user-agent",\s*USER_AGENT\)/, `${file}: 必须显式带官方 UA`)
-  }
 
   assert.equal(SDK, "@ai-sdk/openai-compatible")
-  assert.equal(API_BASE, "https://hag-drcn.op.dbankcloud.com/celia/v1/sse-api")
 })

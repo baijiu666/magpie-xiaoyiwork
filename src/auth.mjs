@@ -48,7 +48,7 @@ const REVOKED_REFRESH_MESSAGE =
 
 const LIVENESS_TIMEOUT_MS = 4000
 
-export async function assertCredentialLive(result, { signal } = {}) {
+async function assertCredentialLive(result, { signal } = {}) {
   const credential = String(result?.access ?? "").trim()
   const uid = String(result?.uid ?? "").trim()
   const deviceId = String(result?.metadata?.deviceId ?? "").trim()

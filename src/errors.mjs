@@ -109,7 +109,7 @@ export function chatErrorStatus(err) {
   return statusOfCode(errorCode(err))
 }
 
-export function signInHeaders(err) {
+function signInHeaders(err) {
   const said = String(err?.signIn ?? "").trim()
   if (said === "expired" || said === "kept") return { "x-magpie-sign-in": said }
   const status = Number(err?.status) || 0

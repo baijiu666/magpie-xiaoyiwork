@@ -31,7 +31,7 @@
 | `GET …/celia/v1/sse-api/models`（任何 origin） | GET | **不碰** | 网关没有模型列表，实测 404 | live-probe #17 |
 | `wss://hag-drcn.op.dbankcloud.com/celia-ws/v1/agent/message` | WS | **不用** | 云端会话中继 | `recon.md §3.1` |
 
-### 0.1 模型目录（插件静态表）
+### 0.1 模型目录（运行时接口，2026-12-09 复核）
 
 | 上游 id（= `model`） | 显示名 | context | max output | 图片 | 倍率 | 事实来源 |
 |---|---|---:|---:|:--:|---:|---|
@@ -43,6 +43,13 @@
 | `GLM_5.3_FLASH_VE` | GLM-5.3-Flash | **700,000** | 131,072 | ✅ | 0.8x | 官网 1M/128K；本机 700k PASS、800k 408 |
 | `MiniMax_M3.1_Flash` | MiniMax M3.1 Flash | **900,000** | **524,288** | ✅ | 1x | 官网 1M/512K；本机 900k PASS、950k 11115 |
 | `Kimi_K3.1_Pro_VE` | Kimi K3.1 Pro | **700,000** | **1,048,576** | ✅ | 13x | 官网 1,048,576/1,048,576；本机 700k PASS、800k 408 |
+| `MiniMax_M4` | MiniMax M4 | 900,000 | 524,288 | 未实测 | 5x | 2026-12-09 新增；同族值，未实测 |
+| `GLM_5.4_VE` | GLM-5.4 | 500,000 | 131,072 | 未实测 | 8x | 2026-12-09 新增；同族值，未实测 |
+
+> **2026-12-09 复核：目录不是静态表。** 同一接口当日返回 10 条（上表全部），新增 `MiniMax_M4`、`GLM_5.4_VE`，
+> `Auto-Model` 开始返回 `input: ["text","image"]`。插件已改为运行时拉取，条数恒等于接口返回，
+> 原文见 `docs/reverse/xiaoyiwork/captures/models-20261209.json`，字段与对账见
+> `docs/reverse/xiaoyiwork/protocol.md` §1。
 
 `context` 是**官网目标 + 本机实测稳定值**的混合口径：官网 1M 的模型里，DeepSeek-V4.1 在
 1,028,169 prompt 稳定通过（2026-11-24 重测）；其余模型在 1M 密集输入上被 55s 预填 deadline 或
@@ -449,7 +456,7 @@ data: {"error":{"code":"11115","message":"server inner"}}
 
 | 厂商能力 / 字段 | 实测结论 | 插件 |
 |---|---|---|
-| `GET /models` | 404 `{"message":"Not Found"}` | 不碰；本地返回静态表 |
+| `GET /models` | 404 `{"message":"Not Found"}` | 不碰；本地返回已安装目录 |
 | 非流式 REST 聊天路径 | `/celia-claw/v1/rest-api/chat/completions` → 404；rest-api 只有 `skill/execute` | 只走 SSE 路径 |
 | 上下文窗口 / 最大输出 / vision / capabilities 等**厂商字段** | 目录与客户端全量 grep：`contextWindow` / `maxOutputTokens` / `multimodal` / `capabilities` / `vision` 等 0 命中 | context 按官网目标 + 实测；output 按官网；逐模型见 §0.1；图片来自实网探测 |
 | 统一的视觉能力 | 只有 4 个模型实测看到图；其余静默丢弃或 502 | 逐模型写 `image`，不按家族推断 |
@@ -463,7 +470,7 @@ data: {"error":{"code":"11115","message":"server inner"}}
 | 聊天 SSE | 只走 `/celia/v1/sse-api/chat/completions`，强制 `stream:true` | **用**：翻译成标准 OpenAI SSE/JSON |
 | 工具调用 | `tools` 原样透传；`tool_calls` 是增量分片 | **用**：只保留 `{index,id,type,function}`；流式与非流式都按 `index` 攒完再发（流式在 `finish_reason` 一次性下发），空参数统一归一成 `{}` |
 | 模型目录 | 只在导入时做 4 秒存活检查（401/403 判死） | **仅用于导入存活检查**，不生成模型列表 |
-| 点数余额 / 明细 | `privilege/query` 拿剩余点数；`order/operate` 的发放记录当分母 | **用（只读）**；没有账本退回钱包窗口，不设 `resetsAt` |
+| 点数余额 / 明细 | `privilege/query` 拿剩余点数；`order/operate` 的发放记录当分母 | **用（只读）**；没有账本退回文字窗口（只显示余额），不设 `resetsAt` |
 | 凭据铸造 / 续期 | `refresh-token` + `create`；成功即吊销旧票 | **用**：滚动续期并把新票写回客户端存储 |
 | `gray` 门控 | 免费账号下 `gray:true` 的 `LLM_GLM5.3` 实测 200；只是客户端选择器的会员引导 | **忽略**，8 个模型全部提供 |
 | 轮次计费 `task/status/update` | `NEW` 即开始计费/占额度 | **不用**；插件只读余额 |

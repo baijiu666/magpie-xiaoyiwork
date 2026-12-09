@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## 0.3.0 — 2026-12-09
+
+- **模型目录改为运行时从接口读。** 删除手写 8 条静态表（`CATALOG`、`staticModelTable`），
+  `provider.models` 每个账号调 `POST /user-ability-gallery/v1/agent/user/query`，
+  10 分钟缓存、失败 60 秒负缓存、同 uid 单飞；目录为空或接口失败直接报错，不返回空清单。
+  验证：`node --test tests/models.test.mjs`，原始响应 `docs/reverse/xiaoyiwork/captures/models-20261209.json`。
+- **目录真相：上游现在 10 条，不是 8 条。** 新增 `MiniMax_M4`（5x）与 `GLM_5.4_VE`（8x）；
+  `Auto-Model` 新增 `input: ["text","image"]`。静态表停在 8 条会漏掉两个模型。
+  对账：接口 10 条 = `provider.models` 10 条，排除 0 条。
+- **模型条目只从接口取 id/name/rate，能力与限额来自实测表。** `rate` 由 `aiPointConsumptionRatio` 解析；
+  没有倍率的模型不写 `rate`。`gray: true` 不映射成 `disabled`：本账号账本里有这些模型的真实扣费记录。
+  `MiniMax_M4`、`GLM_5.4_VE` 未实测，视觉/工具写 `false`，上下文与输出取同族值。
+- **网关按目录拒绝请求。** 目录外的模型回 404 `model_not_found`，目录标 `disabled` 的回 403 并附原因，
+  两种情况都不打上游。验证：`tests/contract.test.mjs` 两条拒绝用例。
+- **额度只有余额时走文字窗口。** 没有本期发放记录时输出 `{ name:"点数", display:"<余额>" }`，
+  不再给 `balance`/`unit`（宿主会给 `balance` 加「剩余」前缀并重复一行）。有发放记录时仍画 `amount`/`limit`/`used` 条。
+  账本 60 秒缓存，余额每次现取。验证：`tests/usage.test.mjs`、`tests/contract.test.mjs`。
+- **并发 64 → 16。** 阶梯实测（2026-11-22）：N=32 起 p95 从 1855ms 翻到 3673ms，按「延迟翻倍取前一档」定 16。
+  清单、`auth.maxConcurrency` 与代码默认值同源（`package.json` → `src/config.mjs`）。
+  2026-12-09 无法复测：账号点数为 0，所有请求回 `111110 用户权益校验失败`。
+- **清单化。** 官网、origin、并发写进 `package.json.magpie.providers.xiaoyiwork`；
+  `src/config.mjs` 只读清单，图标不再在代码里存第二份；`config` 不再写死模型表。
+- **清理零引用导出与重复实现。** `gateway.mjs` 的 `authHeaders`/`normalizeUsage`/`translateFrame`/
+  `parseSseChunk`/`aggregate`、`errors.mjs` 的 `signInHeaders`、`config.mjs` 的
+  `ASSUMED_CREDENTIAL_LIFETIME_MS`、`browser-login.mjs` 的 `CALLBACK_PATH`/`LOGIN_TIMEOUT_MS`、
+  `auth.mjs` 的 `assertCredentialLive` 改为模块内私有；`index.mjs` 不再自己拼导出逻辑，改用
+  `exportAccountsAction`。导出账号功能保留。
+- **性能与无效请求。** 目录请求上游 643ms、billing 103ms、ledger 168ms（2026-12-09 单次实测，见
+  `docs/reverse/xiaoyiwork/protocol.md` §0）；目录 10 分钟缓存，宿主每次刷新模型列表不再打上游；
+  billing 与 ledger 并行，ledger 60 秒缓存后重复查询约 103ms。本地开销：
+  `node scripts/bench.mjs` → 解析 + 建表 0.021ms/次（10 条）、额度卡片构造 0.054ms/次（22 条账本）。
+  审计：`GET /models` 由已安装目录回答、不打上游（`tests/loader.test.mjs` 断言 0 次请求）；
+  导入存活检查复用目录接口，一次导入一次请求，保留。
+- **逆向产物入库。** `docs/reverse/xiaoyiwork/protocol.md`、`endpoints.json`、`captures/`（目录、额度、账本、权益拒绝原文）。
+- **测试。** 新增目录对账、模型拒绝、缓存、额度文字窗口与 5 条属性不变量（各 500 例）：
+  `tests/properties.test.mjs`。验证：`node --test tests/*.test.mjs`、`node scripts/check.mjs`。
+- **未验证 / 已知问题**：新两个模型的可用性与能力未实测（点数为 0）；`Auto-Model` 图片声明与 2026-11-22 实测冲突未复测；
+  账本只读第一页；本地超时与 408 重试保留旧行为（与 skill 11.3 第 13 条不一致）。
+
 ## 0.2.9 — 2026-12-01
 
 - **交给 magpie 打开登录页**。移除插件自带的系统浏览器启动器（`openExternal` 与

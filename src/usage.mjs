@@ -98,7 +98,7 @@ export function buildUsage(snapshot, { accountId, ledger } = {}) {
   return {
     plan,
     ...user,
-    windows: [{ name: POINT_NAME, unit: POINT_UNIT, balance }],
+    windows: [{ name: POINT_NAME, display: fmt(balance) }],
   }
 }
 

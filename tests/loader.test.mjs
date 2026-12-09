@@ -1,9 +1,11 @@
 
 import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 
 import { XiaoyiWorkPlugin, _internal } from "../index.mjs"
 import { mapErrorFrame, mapUpstreamError } from "../src/gateway.mjs"
+import { installModelTable, modelTableOf, parseRemoteCatalog, resetModelCatalog } from "../src/models.mjs"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {
@@ -218,7 +220,13 @@ function chunksOf(text) {
     .map((payload) => JSON.parse(payload))
 }
 
-test("GET /models → 200 OpenAI list（8 条，不触发上游 fetch）", async () => {
+test("GET /models → 200 OpenAI list（按已安装目录，不触发上游 fetch）", async () => {
+  const catalog = parseRemoteCatalog(
+    JSON.parse(
+      readFileSync(new URL("../docs/reverse/xiaoyiwork/captures/models-20261209.json", import.meta.url), "utf8"),
+    ),
+  )
+  installModelTable(modelTableOf(catalog).table)
   const calls = stubFetch(() => {
     throw new Error("GET /models 不应打上游")
   })
@@ -228,7 +236,7 @@ test("GET /models → 200 OpenAI list（8 条，不触发上游 fetch）", async
   assert.equal(res.status, 200)
   const body = await res.json()
   assert.equal(body.object, "list")
-  assert.equal(body.data.length, 8)
+  assert.equal(body.data.length, catalog.upstreamTotal)
   for (const model of body.data) {
     assert.equal(model.object, "model")
     assert.equal(model.owned_by, "xiaoyiwork")
@@ -236,6 +244,7 @@ test("GET /models → 200 OpenAI list（8 条，不触发上游 fetch）", async
     assert.equal(typeof model.name, "string")
   }
   assert.equal(calls.length, 0)
+  resetModelCatalog()
 })
 
 test("不支持的端点 → 501 not_implemented（不是 404）", async () => {
