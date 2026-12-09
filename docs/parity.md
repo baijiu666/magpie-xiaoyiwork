@@ -15,3 +15,11 @@
 | 未用到的网关方法 | `skill/execute`、`celia-ws` 中继、`fulfillment/task/status/update` | 不实现 | 宿主没有对应入口；`fulfillment` 调用即计费 | 不适用 |
 
 证据：`docs/reverse/xiaoyiwork/protocol.md`、`docs/reverse/api-map.md`、`findings/` 下同名逆向件。
+
+## 生图能力（2026-12-09 核查）
+
+结论：无生图能力。
+
+- 全量接口清单 `docs/reverse/xiaoyiwork/endpoints.json` 只有模型目录、额度、聊天 SSE、会话中继与技能执行，没有 image / draw / images 路由。
+- 模型目录 10 条，全部文本输出（`docs/reverse/xiaoyiwork/protocol.md` §1.3）；`Auto-Model` 的 `input:["text","image"]` 是图片输入，不是图片输出。
+- 网关不提供 `GET /celia/v1/sse-api/models`（404），也没有可探测的图片任务接口。
