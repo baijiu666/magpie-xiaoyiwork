@@ -322,63 +322,18 @@ x-hag-trace-id: <32 hex>
 ```
 
 证据：`models-quota.md §3.1`（`main.js:14547`、`14580-14588`）。`agentId: "1"` = 新小艺会员主查询；平台
-`agentId` 的旧版 `privilegeList` 是第二个并行查询，插件不调用（`models-quota.md §3.1/§3.5`）。实现：
-`src/desktop-api.mjs#fetchBilling`。
+`agentId` 的旧版 `privilegeList` 是第二个并行查询，插件也调用它取总量（`models-quota.md §3.1/§3.5`）。实现：
+`src/desktop-api.mjs#fetchQuota` / `normalizeQuota`。
 
 上游只回「还剩多少点数」（`aiPoints.totalPoints`），没有总量、已用量或额度重置时刻；`membership.expireTime`
-是会员权益到期，不是额度重置。**分母只能从 §2.6 的点数明细账本补**：有发放记录时卡片是一条真实进度条，
-没有账本时退回钱包型余额窗口（`src/usage.mjs#buildUsage`）。
+是会员权益到期，不是额度重置。**总量只从 `privilege/query` 的 `privilegeList[].total|quota` 取**：
+有条目时卡片画真实进度条，没有条目时只显示余额文字（`src/usage.mjs`）。插件不读点数明细 `order/operate`。
 
-### 2.6 点数明细（进度条的分母）
+### 2.6 点数明细（插件不读）
 
-```http
-POST /ability-billing/v1/agent-purchases-client/order/operate
-Content-Type: application/json
-businessCredential: <credential>
-x-uid: <uid>
-x-device-id: <machine>_<uid>
-x-prd-pkg-name: com.huawei.hmos.vassistant
-x-hag-trace-id: <32 hex>
-
-{
-  "operateType": "AI_POINT_DETAIL_QUERY",
-  "operateInfo": {"pageNo": 1, "pageSize": 100, "searchType": "all"},
-  "endpoint": {"device": {"brand": "HUAWEI", "deviceId": "<machine>_<uid>", "prdVer": "1.0.7.7"}}
-}
-```
-
-证据：`points-usage.md §3.2`（真实账号只读实测）。**关键：不要带 `mediaIds`。** 客户端自己的调用带两个硬编码
-prod mediaId（`main:15585-15588`），实测因此返回 `detail:{total:0,records:null}`（`points-usage.md §3.1`）；去掉后返回一条发放记录：
-
-```json
-{"errorCode":"0","errorMessage":"Success","detail":{"total":1,"currentPage":1,"pageSize":100,
- "records":[{"change":"+200.00","type":3,"bizId":"…","bizTitle":"体验版会员新增",
-   "bizDescription":"有效期至：2026/11/30","mediaIcon":null,"createTime":"2026-11-01 00:00",
-   "subType":"","mergeDetailList":null}]}}
-```
-
-| 字段 | 事实 |
-|---|---|
-| `change` | 带符号字符串：`"+200.00"` 发放、`"-2.06"` 消耗；转 number 后正数才是分母 |
-| `createTime` | 本地时间 `"YYYY-MM-DD hh:mm"`；发放按自然月（实测 11-01 00:00，不是注册日） |
-| `bizDescription` | `"有效期至：2026/11/30"` 是到期自由文本，**不是重置字段** |
-| `type` | `3` = 发放（实测）；`12` = 消耗（渲染器内置 mock，未在线验证） |
-| 空形状 | `detail:null`（`searchType` 为空）、`records:null`（带 `mediaIds`）、`records:[]` 都归一成空数组 |
-
-已用公式（`src/usage.mjs#buildUsage`，`points-usage.md §6.2`）：
-
-```
-limit0 = Σ change>0 且 createTime.slice(0,7) === 当前月
-         当前月没有 → 取「有效期至 >= 今天」的正数记录里 createTime 最新的一笔
-         再不行   → 取 createTime 最新的一笔正数记录
-limit  = max(limit0, balance)          // 余额 > 发放（购买/结余）时不出现负的已用
-amount = clamp(limit - balance, 0, limit)
-used   = limit > 0 ? round(amount / limit × 10000) / 100 : 0   // 宿主口径：0–100 百分数
-```
-
-本账号实测：`limit0 = 200`、`balance = 200` → `limit 200`、`amount 0`、`used 0`。实现：
-`src/desktop-api.mjs#fetchPointLedger` / `normalizePointLedger`。
-
+`order/operate` 的 `AI_POINT_DETAIL_QUERY` 能返回发放与消耗记录（`points-usage.md §3.2`），
+但**额度卡不用它**：总量只从 §2.5 的 `privilegeList[].total|quota` 取，没有总量就只显示余额。
+插件不调用 `order/operate`，也不用任何发放记录反推分母（2026-12-09 起）。
 ---
 
 ## 3. 响应格式
@@ -463,14 +418,14 @@ data: {"error":{"code":"11115","message":"server inner"}}
 | 所有模型都遵守 `max_tokens` | 只有 openPangu / GLM-5.3-Flash 生效 | 原样透传，不删不改 |
 | `temperature` / `top_p` 生效 | 客户端代理直接删除，网关看不到 | 转发前删掉 |
 | 签到 / 每日领取 | `签到` / `领取` / `checkin` / `dailyReward` / `gift` / `coupon` 等在 main + renderer 全量 0 命中；接口层也没有签到路径 | 不实现 `auth.checkin` |
-| 点数总量 / 已用量字段（`privilege/query`） | 6 个字段全是**余额**口径；没有 `usedPoints` / `granted` / `quota` / `reset*` | 只从点数明细账本补分母 |
+| 点数总量 / 已用量字段（`privilege/query`） | `agentId=1` 的 6 个字段全是**余额**口径；没有 `usedPoints` / `granted` / `quota` / `reset*` | 总量取平台 `agentId` 的 `privilegeList[].total\|quota`；为空就只显示余额 |
 | token 级单价 / 美元计费 | 只有 `aiPointConsumptionRatio`（倍率）与每轮 `consumedPoints`；SSE 有 token 用量但客户端丢掉 | `cost` 全 0，不编价 |
 | `model` 回显 / `object` / `created` | SSE 帧字段全集里没有 | 插件自己补 OpenAI 字段 |
 | vendor 会话/agent id | body 与响应都没有，会话关联只靠 `x-hag-trace-id` | 不声明会话能力 |
 | 聊天 SSE | 只走 `/celia/v1/sse-api/chat/completions`，强制 `stream:true` | **用**：翻译成标准 OpenAI SSE/JSON |
 | 工具调用 | `tools` 原样透传；`tool_calls` 是增量分片 | **用**：只保留 `{index,id,type,function}`；流式与非流式都按 `index` 攒完再发（流式在 `finish_reason` 一次性下发），空参数统一归一成 `{}` |
 | 模型目录 | 只在导入时做 4 秒存活检查（401/403 判死） | **仅用于导入存活检查**，不生成模型列表 |
-| 点数余额 / 明细 | `privilege/query` 拿剩余点数；`order/operate` 的发放记录当分母 | **用（只读）**；没有账本退回文字窗口（只显示余额），不设 `resetsAt` |
+| 点数余额 / 总量 | `privilege/query`：`aiPoints.totalPoints` 是余额，平台 `agentId` 的 `privilegeList[].total\|quota` 是总量 | **用（只读）**；没有总量只显示余额文字，不设 `resetsAt`，不读 `order/operate` |
 | 凭据铸造 / 续期 | `refresh-token` + `create`；成功即吊销旧票 | **用**：滚动续期并把新票写回客户端存储 |
 | `gray` 门控 | 免费账号下 `gray:true` 的 `LLM_GLM5.3` 实测 200；只是客户端选择器的会员引导 | **忽略**，8 个模型全部提供 |
 | 轮次计费 `task/status/update` | `NEW` 即开始计费/占额度 | **不用**；插件只读余额 |

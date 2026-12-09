@@ -19,15 +19,11 @@ import { forwardChat, modelsResponse, fresherCredential } from "./src/gateway.mj
 import { importFromClient, refreshAccount } from "./src/auth.mjs"
 import { beginBrowserLogin } from "./src/browser-login.mjs"
 import { READERS } from "./src/client-store.mjs"
-import { fetchBilling, fetchPointLedger } from "./src/desktop-api.mjs"
+import { fetchQuota } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { CODES, upstreamError, errorResponseOf } from "./src/errors.mjs"
 import { credentialOf, uidOf, deviceIdOf } from "./src/identity.mjs"
-import { withTimeout } from "./src/http.mjs"
 import { EXPORT_ACTION_ID, exportAccountsAction, withExportAction } from "./src/export-accounts.mjs"
-
-const LEDGER_TIMEOUT_MS = 4000
-const LEDGER_CACHE_TTL_MS = 60_000
 
 function usageErrorFrom(error) {
   const status = Number(error?.status) || 0
@@ -191,22 +187,6 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
       : {}),
   }
   const localIdentityStore = createLocalIdentityStore()
-  let ledgerCache = null
-
-  const ledgerFor = async ({ credential, uid, deviceId, signal }) => {
-    const at = Date.now()
-    if (ledgerCache && ledgerCache.uid === uid && at - ledgerCache.at < LEDGER_CACHE_TTL_MS) {
-      return ledgerCache.value
-    }
-    const value = await fetchPointLedger({
-      credential,
-      uid,
-      deviceId,
-      signal: withTimeout(signal, LEDGER_TIMEOUT_MS),
-    })
-    ledgerCache = { uid, at, value }
-    return value
-  }
 
   return {
     config: async (cfg) => {
@@ -339,27 +319,21 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
         const uid = uidOf(auth)
         if (!credential || !uid) return withExportAction(usageError("小艺Work 未登录"))
 
-        const deviceId = deviceIdOf(auth)
-        const billingOf = (snapshot) =>
-          fetchBilling({
+        const quotaOf = (snapshot) =>
+          fetchQuota({
             credential: credentialOf(snapshot, "access"),
             uid: uidOf(snapshot),
             deviceId: deviceIdOf(snapshot),
             signal: opts?.signal,
           })
         try {
-          const [billing, ledgerOutcome] = await Promise.allSettled([
-            billingOf(auth),
-            ledgerFor({ credential, uid, deviceId, signal: opts?.signal }),
-          ])
-
           const entitlement403 = (err) => Number(err?.upstreamStatus) === 403
           let used = auth
-          let outcome = billing
+          let outcome = await Promise.allSettled([quotaOf(auth)]).then(([result]) => result)
           if (
-            billing.status === "rejected" &&
-            Number(billing.reason?.status) === 401 &&
-            !entitlement403(billing.reason)
+            outcome.status === "rejected" &&
+            Number(outcome.reason?.status) === 401 &&
+            !entitlement403(outcome.reason)
           ) {
             const fresher = await fresherCredential(
               auth,
@@ -368,7 +342,7 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
             )
             if (fresher) {
               used = fresher
-              outcome = (await Promise.allSettled([billingOf(fresher)]))[0]
+              outcome = (await Promise.allSettled([quotaOf(fresher)]))[0]
             }
           }
 
@@ -376,9 +350,8 @@ export const XiaoyiWorkPlugin = async (_ctx = {}, options = {}) => {
             return withExportAction(usageErrorFrom(outcome.reason))
           }
 
-          const ledger = ledgerOutcome.status === "fulfilled" ? ledgerOutcome.value : null
           return withExportAction(
-            buildUsage(outcome.value, { accountId: used?.accountId ?? auth?.accountId, ledger }),
+            buildUsage(outcome.value, { accountId: used?.accountId ?? auth?.accountId }),
           )
         } catch (e) {
           return withExportAction(usageErrorFrom(e))

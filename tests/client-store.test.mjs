@@ -17,8 +17,7 @@ import {
 import {
   _test as desktopTest,
   createBusinessCredential,
-  fetchBilling,
-  fetchPointLedger,
+  fetchQuota,
   fetchRemoteModels,
   refreshAccessToken,
 } from "../src/desktop-api.mjs"
@@ -919,7 +918,7 @@ function stubFetch(reply) {
   const real = globalThis.fetch
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init })
-    const body = typeof reply === "function" ? reply(String(url)) : reply
+    const body = typeof reply === "function" ? reply(String(url), init) : reply
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -985,7 +984,7 @@ test("读不到系统型号（空串）时省略 phoneType，不发空字段", a
   assert.deepEqual(Object.keys(body.terminalInfo), TERMINAL_KEYS.filter((k) => k !== "phoneType"))
 })
 
-test("phoneType 只进目录请求：refresh / create / billing 都不带", async (t) => {
+test("phoneType 只进目录请求：refresh / create / quota 都不带", async (t) => {
   let hookCalls = 0
   const fetchStub = stubFetch((url) => {
     if (url.includes("/xiaoyiwork/refresh-token")) return { token: "fake-new-access-token" }
@@ -1011,100 +1010,110 @@ test("phoneType 只进目录请求：refresh / create / billing 都不带", asyn
 
   await refreshAccessToken({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE, refreshToken: REFRESH })
   await createBusinessCredential({ accessToken: "fake-huawei-at", uid: UID, deviceId: MACHINE })
-  await fetchBilling({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE })
+  await fetchQuota({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE })
   assert.equal(hookCalls, 0, "非目录接口不该解析 phoneType")
 
   await fetchRemoteModels({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE })
   assert.equal(hookCalls, 1, "每次目录请求解析一次（缓存由 marketPhoneType 负责）")
 
   const bodies = fetchStub.calls.map((c) => c.init.body)
-  for (const body of bodies.slice(0, 3)) {
-    assert.equal(body.includes("phoneType"), false, "refresh / create / billing 的请求体里不该出现 phoneType")
+  const modelBody = bodies[bodies.length - 1]
+  for (const body of bodies.slice(0, -1)) {
+    assert.equal(body.includes("phoneType"), false, "refresh / create / quota 的请求体里不该出现 phoneType")
   }
-  assert.equal(JSON.parse(bodies[3]).terminalInfo.phoneType, PHONE_TYPE)
+  assert.equal(JSON.parse(modelBody).terminalInfo.phoneType, PHONE_TYPE)
 })
 
-test("fetchPointLedger：不带 mediaIds，pageSize 100，searchType all，头与计费调用一致", async (t) => {
-  const fetchStub = stubFetch({
-    errorCode: "0",
-    errorMessage: "Success",
-    detail: {
-      total: 1,
-      currentPage: 1,
-      pageSize: 100,
-      records: [
-        {
-          change: "+200.00",
-          type: 3,
-          bizId: "4ace8e97051a4d349a457177ec7611b6",
-          bizTitle: "体验版会员新增",
-          bizDescription: "有效期至：2026/11/30",
-          createTime: "2026-11-01 00:00",
+test("fetchQuota：并行两次 privilege/query（新会员 + 旧套餐），不碰点数明细", async (t) => {
+  const fetchStub = stubFetch((url, init) => {
+    if (url.includes("/order/operate")) throw new Error("额度查询不该读点数明细")
+    const body = JSON.parse(init.body)
+    if (body.agentId === "1") {
+      return {
+        errorCode: "0",
+        celiaPremiumPrivilege: {
+          membership: { skuGroupName: "小艺体验版", premiumMember: false },
+          aiPoints: { freePoints: 0, totalPoints: 0 },
         },
-      ],
-    },
+      }
+    }
+    return { errorCode: "0", privilegeList: [] }
   })
   t.after(() => fetchStub.restore())
 
-  const ledger = await fetchPointLedger({
-    credential: CREDENTIAL,
-    uid: UID,
-    deviceId: MACHINE,
+  const quota = await fetchQuota({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE })
+
+  assert.equal(fetchStub.calls.length, 2, "恰好两个 privilege 查询")
+  const agentIds = fetchStub.calls.map((call) => JSON.parse(call.init.body).agentId).sort()
+  assert.deepEqual(agentIds, ["1", "agent208b6760552b4fa0b395e5165d0d771e"])
+  for (const call of fetchStub.calls) {
+    assert.ok(call.url.endsWith("/ability-billing/v1/agent-purchases-client/privilege/query"))
+    assert.equal(call.init.headers.businessCredential, CREDENTIAL)
+    assert.equal(call.init.headers["x-uid"], UID)
+    assert.equal(call.init.headers["x-device-id"], MACHINE)
+    assert.match(call.init.headers["x-hag-trace-id"], /^[0-9a-f]{32}$/)
+    assert.match(call.init.headers["user-agent"], /^Mozilla\/5\.0 .*XiaoyiWork\/0\.7\.7/)
+  }
+  assert.deepEqual(quota, {
+    balance: 0,
+    plan: "小艺体验版",
+    premiumMember: false,
+    privileges: [],
   })
-
-  assert.deepEqual(ledger, [
-    {
-      change: 200,
-      type: 3,
-      bizId: "4ace8e97051a4d349a457177ec7611b6",
-      bizTitle: "体验版会员新增",
-      bizDescription: "有效期至：2026/11/30",
-      createTime: "2026-11-01 00:00",
-    },
-  ])
-
-  assert.equal(fetchStub.calls.length, 1)
-  const { url, init } = fetchStub.calls[0]
-  assert.match(url, /\/ability-billing\/v1\/agent-purchases-client\/order\/operate$/)
-  assert.equal(url.includes(CREDENTIAL), false, "凭据只进请求头，不进 URL")
-
-  const body = JSON.parse(init.body)
-  assert.deepEqual(body, {
-    operateType: "AI_POINT_DETAIL_QUERY",
-    operateInfo: { pageNo: 1, pageSize: 100, searchType: "all" },
-    endpoint: { device: { brand: "HUAWEI", deviceId: MACHINE, prdVer: "1.0.7.7" } },
-  })
-  assert.equal("mediaIds" in body.operateInfo, false)
-  assert.equal(init.body.includes("mediaIds"), false)
-
-  assert.equal(init.headers.businessCredential, CREDENTIAL)
-  assert.equal(init.headers["x-uid"], UID)
-  assert.equal(init.headers["x-device-id"], MACHINE)
-  assert.equal(init.headers["x-prd-pkg-name"], "com.huawei.hmos.vassistant")
-  assert.match(init.headers["x-hag-trace-id"], /^[0-9a-f]{32}$/)
-  assert.match(init.headers["user-agent"], /^Mozilla\/5\.0 .*XiaoyiWork\/0\.7\.7/)
 })
 
-test("fetchPointLedger：上游 errorCode 非 0 → 走既有 ApiError 路径（调用方可降级）", async (t) => {
-  const fetchStub = stubFetch({ errorCode: "500", errorMessage: "points ledger unavailable" })
+test("fetchQuota：旧套餐带总量时解析成 privileges；旧套餐失败只丢总量", async (t) => {
+  const fetchStub = stubFetch((url, init) => {
+    const body = JSON.parse(init.body)
+    if (body.agentId === "1") {
+      return {
+        errorCode: "0",
+        celiaPremiumPrivilege: { membership: { skuGroupName: "小艺AI会员" }, aiPoints: { totalPoints: 125 } },
+      }
+    }
+    return { errorCode: "0", privilegeList: [{ privilegeName: "点数包", total: 1000, remaining: 250 }] }
+  })
+  t.after(() => fetchStub.restore())
+
+  const quota = await fetchQuota({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE })
+  assert.equal(quota.balance, 125)
+  assert.equal(quota.plan, "小艺AI会员")
+  assert.equal(quota.privileges.length, 1)
+  assert.equal(quota.privileges[0].total, 1000)
+
+  const failing = stubFetch((url, init) => {
+    const body = JSON.parse(init.body)
+    if (body.agentId === "1") {
+      return { errorCode: "0", celiaPremiumPrivilege: { membership: {}, aiPoints: { totalPoints: 7 } } }
+    }
+    throw new Error("legacy down")
+  })
+  t.after(() => failing.restore())
+  const degraded = await fetchQuota({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE })
+  assert.equal(degraded.balance, 7)
+  assert.deepEqual(degraded.privileges, [])
+})
+
+test("fetchQuota：上游 errorCode 非 0 → 走既有 ApiError 路径", async (t) => {
+  const fetchStub = stubFetch({ errorCode: "500", errorMessage: "privilege unavailable" })
   t.after(() => fetchStub.restore())
 
   await assert.rejects(
-    () => fetchPointLedger({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE }),
+    () => fetchQuota({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE }),
     (err) => {
       assert.equal(err.name, "ApiError")
       assert.equal(err.status, 502)
       assert.equal(err.code, "upstream_error")
-      assert.match(err.message, /points ledger unavailable/)
+      assert.match(err.message, /privilege unavailable/)
       return true
     },
   )
 })
 
-test("fetchPointLedger：非 2xx → 既有 ApiError 路径（调用方 catch 后降级）", async (t) => {
+test("fetchQuota：非 2xx → 既有 ApiError 路径", async (t) => {
   const real = globalThis.fetch
   globalThis.fetch = async () =>
-    new Response(JSON.stringify({ errorCode: "500", errorMessage: "ledger down" }), {
+    new Response(JSON.stringify({ errorCode: "500", errorMessage: "quota down" }), {
       status: 500,
       headers: { "content-type": "application/json" },
     })
@@ -1113,7 +1122,7 @@ test("fetchPointLedger：非 2xx → 既有 ApiError 路径（调用方 catch �
   })
 
   await assert.rejects(
-    () => fetchPointLedger({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE }),
+    () => fetchQuota({ credential: CREDENTIAL, uid: UID, deviceId: MACHINE }),
     (err) => {
       assert.equal(err.name, "ApiError")
       assert.equal(err.status, 500)

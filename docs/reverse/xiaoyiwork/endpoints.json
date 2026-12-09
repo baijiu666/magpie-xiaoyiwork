@@ -22,18 +22,18 @@
       "method": "POST",
       "purpose": "点数余额与会员档",
       "used": true,
-      "caller": "src/desktop-api.mjs fetchBilling",
+      "caller": "src/desktop-api.mjs fetchQuota",
       "source": "captures/billing-20261209.json",
       "evidence": "抓包实证 2026-12-09，totalPoints=0"
     },
     {
       "path": "/ability-billing/v1/agent-purchases-client/order/operate",
       "method": "POST",
-      "purpose": "点数账本（发放记录作分母）",
-      "used": true,
-      "caller": "src/desktop-api.mjs fetchPointLedger",
-      "source": "captures/ledger-20261209.json",
-      "evidence": "抓包实证 2026-12-09，22 条，含 +200 发放"
+      "purpose": "点数明细",
+      "used": false,
+      "caller": "无（额度卡只用 privilege/query）",
+      "source": "findings/points-usage.md",
+      "evidence": "反编译实证；插件不读"
     },
     {
       "path": "/celia/v1/sse-api/chat/completions",

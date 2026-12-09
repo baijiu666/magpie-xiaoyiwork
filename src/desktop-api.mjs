@@ -28,9 +28,6 @@ const MODEL_QUERY_AGENT_ID = "agent208b6760552b4fa0b395e5165d0d771e"
 const BILLING_PRIVILEGE_PATH = "/ability-billing/v1/agent-purchases-client/privilege/query"
 const BILLING_AGENT_ID = "1"
 
-const BILLING_POINT_LEDGER_PATH = "/ability-billing/v1/agent-purchases-client/order/operate"
-const POINT_LEDGER_PAGE_SIZE = 100
-
 const CLIENT_SYS_VER = "5.0.0"
 const CLIENT_PRD_VER = "1.0.7.7"
 const PRD_PKG_NAME = "com.huawei.hmos.vassistant"
@@ -249,95 +246,53 @@ export async function fetchRemoteModels({ credential, uid, deviceId, signal }) {
   return body
 }
 
-export async function fetchBilling({ credential, uid, deviceId, signal }) {
+export async function fetchQuota({ credential, uid, deviceId, signal }) {
   requireArgs({ credential, uid: String(uid ?? ""), deviceId }, "额度查询")
 
-  const body = bodyObject(
-    await postGateway(BILLING_PRIVILEGE_PATH, {
-      json: {
-        accountType: "HW_UID",
-        agentId: BILLING_AGENT_ID,
-        endpoint: {
-          device: {
-            brand: "HUAWEI",
-            deviceId,
-            deviceType: "11",
-            prdVer: CLIENT_PRD_VER,
-          },
-          eduMode: "NONEDU",
-          foregroundPkgName: "",
-          isXiaoyiAPP: false,
-          language: "zh_CN",
-          languageMode: "MANDARIN",
-          locale: "default",
-        },
-      },
-      headers: credentialHeaders({ credential, uid, deviceId }),
-      signal,
-    }),
-    "额度查询",
-  )
-  assertVendorOk(body, "额度查询")
+  const privilegeBody = (agentId) => ({
+    accountType: "HW_UID",
+    agentId,
+    endpoint: {
+      device: { brand: "HUAWEI", deviceId, deviceType: "11", prdVer: CLIENT_PRD_VER },
+      eduMode: "NONEDU",
+      foregroundPkgName: "",
+      isXiaoyiAPP: false,
+      language: "zh_CN",
+      languageMode: "MANDARIN",
+      locale: "default",
+    },
+  })
 
-  const snapshot = normalizeBillingResponse(body)
+  const askPrivilege = async (agentId) => {
+    const body = bodyObject(
+      await postGateway(BILLING_PRIVILEGE_PATH, {
+        json: privilegeBody(agentId),
+        headers: credentialHeaders({ credential, uid, deviceId }),
+        signal,
+      }),
+      "额度查询",
+    )
+    assertVendorOk(body, "额度查询")
+    return body
+  }
+
+  const [celia, legacy] = await Promise.all([
+    askPrivilege(BILLING_AGENT_ID),
+    askPrivilege(MODEL_QUERY_AGENT_ID).catch(() => null),
+  ])
+
+  const snapshot = normalizeQuota(celia, legacy)
   if (!snapshot) {
     throw upstreamError("小艺Work 额度响应缺少 celiaPremiumPrivilege（响应形状变了）", 502, {
       code: CODES.upstreamError,
-      body,
+      body: celia,
     })
   }
   return snapshot
 }
 
-export async function fetchPointLedger({ credential, uid, deviceId, signal }) {
-  requireArgs({ credential, uid: String(uid ?? ""), deviceId }, "点数明细")
-
-  const body = bodyObject(
-    await postGateway(BILLING_POINT_LEDGER_PATH, {
-      json: {
-        operateType: "AI_POINT_DETAIL_QUERY",
-        operateInfo: {
-          pageNo: 1,
-          pageSize: POINT_LEDGER_PAGE_SIZE,
-          searchType: "all",
-        },
-        endpoint: { device: { brand: "HUAWEI", deviceId, prdVer: CLIENT_PRD_VER } },
-      },
-      headers: {
-        ...credentialHeaders({ credential, uid, deviceId }),
-        "x-prd-pkg-name": PRD_PKG_NAME,
-      },
-      signal,
-    }),
-    "点数明细",
-  )
-  assertVendorOk(body, "点数明细")
-  return normalizePointLedger(body)
-}
-
-export function normalizePointLedger(body) {
-  const records = Array.isArray(body?.detail?.records) ? body.detail.records : []
-
-  return records
-    .filter((record) => record && typeof record === "object")
-    .map((record) => ({
-      change: parsePointChange(record.change),
-      type: record.type ?? "",
-      bizId: typeof record.bizId === "string" ? record.bizId.trim() : "",
-      bizTitle: typeof record.bizTitle === "string" ? record.bizTitle.trim() : "",
-      bizDescription: typeof record.bizDescription === "string" ? record.bizDescription.trim() : "",
-      createTime: typeof record.createTime === "string" ? record.createTime.trim() : "",
-    }))
-}
-
-function parsePointChange(value) {
-  const text = String(value ?? "").replace(/[,\s]/g, "")
-  const number = Number(text)
-  return Number.isFinite(number) ? number : 0
-}
-
-export function normalizeBillingResponse(body) {
-  const celia = body?.celiaPremiumPrivilege
+export function normalizeQuota(celiaBody, legacyBody = null) {
+  const celia = celiaBody?.celiaPremiumPrivilege
   if (!celia || typeof celia !== "object") return null
 
   const membership = celia.membership && typeof celia.membership === "object" ? celia.membership : {}
@@ -356,10 +311,19 @@ export function normalizeBillingResponse(body) {
   const rawTotal = points.totalPoints
   const total =
     rawTotal === null || rawTotal === undefined || rawTotal === "" ? NaN : Number(rawTotal)
-  const membershipName =
+  const plan =
     (typeof membership.skuGroupName === "string" && membership.skuGroupName.trim()) ||
     (typeof subscription.skuGroupName === "string" && subscription.skuGroupName.trim()) ||
     ""
 
-  return { points: Number.isFinite(total) ? total : sum, membershipName }
+  const privileges = Array.isArray(legacyBody?.privilegeList)
+    ? legacyBody.privilegeList.filter((item) => item && typeof item === "object")
+    : []
+
+  return {
+    balance: Number.isFinite(total) ? total : sum,
+    plan,
+    premiumMember: membership.premiumMember === true,
+    privileges,
+  }
 }

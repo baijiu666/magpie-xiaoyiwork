@@ -398,60 +398,82 @@ const USAGE_AUTH = {
   metadata: { deviceId: "machine_uid" },
 }
 
-const BILLING_OK = {
-  errorCode: "0",
-  errorMessage: "Success",
-  celiaPremiumPrivilege: {
-    membership: { skuGroupId: "xy_free_benefit", skuGroupName: "小艺体验版" },
-    aiPoints: { freePoints: 200, totalPoints: 200 },
-  },
-}
-
 const jsonOk = (body) =>
   new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-test("usage：billing 与 ledger 并发发出（总耗时是 max 而不是 sum）", async () => {
+test("usage：只打 privilege 两次（新会员 + 旧套餐），并联发出，不发账本请求", async () => {
   const hooks = await hooksOf()
   const originalFetch = globalThis.fetch
-  const began = Date.now()
-  let billingCalls = 0
-  let ledgerCalls = 0
-  let ledgerStartedAt = -1
-  let billingEndedAt = -1
+  const calls = []
+  let legacyStartedAt = -1
+  let celiaEndedAt = -1
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init = {}) => {
     const target = String(url)
-    const at = Date.now() - began
-    if (target.includes("/order/operate")) {
-      ledgerCalls += 1
-      ledgerStartedAt = at
-      await delay(40)
-      return jsonOk({ errorCode: "0", errorMessage: "Success", detail: { records: [] } })
+    if (target.includes("/order/operate")) throw new Error("额度卡片不应再读账本")
+    const body = JSON.parse(String(init.body ?? "{}"))
+    calls.push(body.agentId)
+    if (body.agentId === "1") {
+      await delay(80)
+      celiaEndedAt = Date.now()
+      return jsonOk({
+        errorCode: "0",
+        errorMessage: "Success",
+        celiaPremiumPrivilege: {
+          membership: { skuGroupId: "xy_free_benefit", skuGroupName: "小艺体验版", premiumMember: false },
+          aiPoints: { freePoints: 0, totalPoints: 0 },
+        },
+      })
     }
-    billingCalls += 1
-    await delay(120)
-    billingEndedAt = Date.now() - began
-    return jsonOk(BILLING_OK)
+    legacyStartedAt = Date.now()
+    return jsonOk({ errorCode: "0", errorMessage: "Success", privilegeList: [] })
   }
 
   try {
     const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
-
-    assert.equal(billingCalls, 1)
-    assert.equal(ledgerCalls, 1)
+    assert.deepEqual(calls.sort(), ["1", "agent208b6760552b4fa0b395e5165d0d771e"])
     assert.ok(
-      ledgerStartedAt >= 0 && ledgerStartedAt < billingEndedAt,
-      `ledger 应在 billing 结束前开始（ledger=${ledgerStartedAt}ms, billingEnd=${billingEndedAt}ms）`,
+      legacyStartedAt > 0 && legacyStartedAt < celiaEndedAt,
+      `两个 privilege 查询应并行（legacy=${legacyStartedAt}, celiaEnd=${celiaEndedAt}）`,
     )
-    assert.deepEqual(usage.windows, [{ name: "点数", display: "200" }])
+    assert.deepEqual(usage.windows, [{ name: "点数", display: "0" }])
   } finally {
     globalThis.fetch = originalFetch
   }
 })
 
-test("usage：billing 401 + 本机同 uid 更新的票 → 采纳新票重试一次，不标账号过期", async () => {
+test("usage：旧套餐 privilegeList 有总量 → 按接口总量画条", async () => {
+  const hooks = await hooksOf()
+  const originalFetch = globalThis.fetch
+
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(String(init.body ?? "{}"))
+    if (body.agentId === "1") {
+      return jsonOk({
+        errorCode: "0",
+        errorMessage: "Success",
+        celiaPremiumPrivilege: {
+          membership: { skuGroupName: "小艺体验版" },
+          aiPoints: { totalPoints: 30 },
+        },
+      })
+    }
+    return jsonOk({ errorCode: "0", errorMessage: "Success", privilegeList: [{ privilegeName: "点数包", total: 100, remaining: 30 }] })
+  }
+
+  try {
+    const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
+    assert.deepEqual(usage.windows, [
+      { name: "点数包", unit: "点数", used: 70, amount: 70, limit: 100, display: "已用 70 / 100 点数" },
+    ])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test("usage：401 + 本机同 uid 更新的票 → 采纳新票重试一次，不标账号过期", async () => {
   const cachedAt = 1_000
   const auth = {
     ...USAGE_AUTH,
@@ -470,26 +492,27 @@ test("usage：billing 401 + 本机同 uid 更新的票 → 采纳新票重试一
     },
   })
   const originalFetch = globalThis.fetch
-  let billingCalls = 0
+  let celiaCalls = 0
 
-  globalThis.fetch = async (url) => {
-    const target = String(url)
-    if (target.includes("/order/operate")) {
-      return jsonOk({ errorCode: "0", errorMessage: "Success", detail: { records: [] } })
-    }
-    billingCalls += 1
-    if (billingCalls === 1) {
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(String(init.body ?? "{}"))
+    if (body.agentId !== "1") return jsonOk({ errorCode: "0", privilegeList: [] })
+    celiaCalls += 1
+    if (celiaCalls === 1) {
       return new Response(
         JSON.stringify({ code: "authFailed", desc: "Permission denied with the request resource" }),
         { status: 401, headers: { "content-type": "application/json" } },
       )
     }
-    return jsonOk(BILLING_OK)
+    return jsonOk({
+      errorCode: "0",
+      celiaPremiumPrivilege: { membership: { skuGroupName: "小艺体验版" }, aiPoints: { totalPoints: 200 } },
+    })
   }
 
   try {
     const usage = await hooks.auth.usage(async () => auth, {}, {})
-    assert.equal(billingCalls, 2, "401 后必须用新票重试恰好一次")
+    assert.equal(celiaCalls, 2, "401 后必须用新票重试恰好一次")
     assert.equal(usage.error, undefined, "重试成功就不是登录失效")
     assert.deepEqual(usage.windows, [{ name: "点数", display: "200" }])
   } finally {
@@ -497,7 +520,25 @@ test("usage：billing 401 + 本机同 uid 更新的票 → 采纳新票重试一
   }
 })
 
-test("usage：billing 403（权益）→ 不标账号过期，也不去读本机新票", async () => {
+test("usage：401 但读不到更新票 → 标记账号过期", async () => {
+  const hooks = await hooksOf()
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ code: "authFailed", desc: "Permission denied" }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    })
+
+  try {
+    const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
+    assert.equal(usage.signIn, "expired")
+    assert.deepEqual(usage.windows, [])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test("usage：403（权益）→ 不标账号过期，也不去读本机新票", async () => {
   let localReads = 0
   const hooks = await hooksOf({
     __localReaders: {
@@ -511,15 +552,11 @@ test("usage：billing 403（权益）→ 不标账号过期，也不去读本机
   })
   const originalFetch = globalThis.fetch
 
-  globalThis.fetch = async (url) => {
-    if (String(url).includes("/order/operate")) {
-      return jsonOk({ errorCode: "0", errorMessage: "Success", detail: { records: [] } })
-    }
-    return new Response(JSON.stringify({ code: "forbidden", desc: "no privilege" }), {
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ code: "forbidden", desc: "no privilege" }), {
       status: 403,
       headers: { "content-type": "application/json" },
     })
-  }
 
   try {
     const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
@@ -532,55 +569,53 @@ test("usage：billing 403（权益）→ 不标账号过期，也不去读本机
   }
 })
 
-test("usage：ledger 失败只降级 —— billing 卡片照常返回文字窗口", async () => {
+test("usage：旧套餐查询失败只降级 —— 余额卡片照常返回", async () => {
   const hooks = await hooksOf()
   const originalFetch = globalThis.fetch
-  let ledgerCalls = 0
 
-  globalThis.fetch = async (url) => {
-    if (String(url).includes("/order/operate")) {
-      ledgerCalls += 1
-      throw new Error("ledger down")
-    }
-    return jsonOk(BILLING_OK)
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(String(init.body ?? "{}"))
+    if (body.agentId !== "1") throw new Error("legacy down")
+    return jsonOk({
+      errorCode: "0",
+      celiaPremiumPrivilege: { membership: { skuGroupName: "小艺体验版" }, aiPoints: { totalPoints: 200 } },
+    })
   }
 
   try {
     const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
-    assert.equal(ledgerCalls, 1, "ledger 仍会被调用（只是失败不致命）")
     assert.deepEqual(usage, {
       plan: "小艺体验版",
       user: "小艺Work 5621",
       windows: [{ name: "点数", display: "200" }],
       actions: [EXPORT_ACTION],
     })
-    assert.equal("balance" in usage, false, "有窗口时不再发顶层 balance（避免重复一行）")
     assert.equal("error" in usage, false)
+    assert.equal("balance" in usage, false)
   } finally {
     globalThis.fetch = originalFetch
   }
 })
 
-test("usage：账本 60 秒内只读一次，余额每次都现取", async () => {
+test("usage：余额每次现取（两次调用 → 两次 privilege 组合）", async () => {
   const hooks = await hooksOf()
   const originalFetch = globalThis.fetch
-  let billingCalls = 0
-  let ledgerCalls = 0
+  let celiaCalls = 0
 
-  globalThis.fetch = async (url) => {
-    if (String(url).includes("/order/operate")) {
-      ledgerCalls += 1
-      return jsonOk({ errorCode: "0", errorMessage: "Success", detail: { records: [] } })
-    }
-    billingCalls += 1
-    return jsonOk(BILLING_OK)
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(String(init.body ?? "{}"))
+    if (body.agentId === "1") celiaCalls += 1
+    return jsonOk({
+      errorCode: "0",
+      celiaPremiumPrivilege: { membership: { skuGroupName: "小艺体验版" }, aiPoints: { totalPoints: 0 } },
+      privilegeList: [],
+    })
   }
 
   try {
     await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
     await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
-    assert.equal(billingCalls, 2, "余额必须每次现取")
-    assert.equal(ledgerCalls, 1, "账本 60 秒内复用")
+    assert.equal(celiaCalls, 2)
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -641,4 +676,17 @@ test("网关：目录标记 disabled 的模型 → 403，附厂商原因，不�
     globalThis.fetch = originalFetch
     resetModelCatalog()
   }
+})
+
+test("额度：账号点数为 0 时聊天首帧 111110 映射成 402 insufficient_quota", async () => {
+  const { mapErrorFrame } = await import("../src/gateway.mjs")
+  const frame = readFileSync(
+    new URL("../docs/reverse/xiaoyiwork/captures/chat-entitlement-20261209.txt", import.meta.url),
+    "utf8",
+  )
+  const payload = JSON.parse(frame.slice(frame.indexOf("data:") + 5).trim())
+  const mapped = mapErrorFrame(payload.error)
+  assert.equal(mapped.status, 402)
+  assert.equal(mapped.code, CODES.insufficientQuota)
+  assert.match(mapped.message, /用户权益校验失败/)
 })

@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## 0.3.1 — 2026-12-09
+
+- **额度只用 `privilege/query`，删掉账本推导。** 余额取 `celiaPremiumPrivilege.aiPoints.totalPoints`；
+  总量只取平台 `agentId` 的 `privilegeList[].total|quota`。删除 `fetchPointLedger`、`normalizePointLedger`、
+  账本 4 秒超时、60 秒缓存与「本期发放」公式，`order/operate` 不再被调用。
+  验证：`tests/usage.test.mjs`、`tests/contract.test.mjs`、`tests/client-store.test.mjs`。
+- **额度卡片**：有接口总量画条（`used = (total − remaining) / total`）；没有总量只给余额文字。
+  本账号 `privilegeList: []` → 卡片显示 `点数 0`。
+- **`111110` 的结论**：余额 0 + 无可用额度包时，上游对任何模型都回
+  `HTTP 200` + `{"error":{"code":"111110","message":"用户权益校验失败"}}`。换 `Auto-Model`/`DeepSeek`/`MiniMax`、
+  换 `x-request-from` 为 `openclaw` 结果相同，所以是额度不足，不是模型未授权、不是枚举参数错，也不是插件缺陷。
+  插件映射为 402 `insufficient_quota` 并保留厂商原文。
+- **签到 / 任务 / 领取：不存在。** 全量接口清单只有 `agent/user/query`、`pages/query`、`privilege/query`、
+  `order/operate`、`fulfillment/...`、`celia-claw/...`；`签到|领取|兑换|checkin|dailyReward|reward` 在 main 与
+  renderer 全量 grep 0 命中；`pages/query`（`CELIA_MEMBERSHIP_CONTROL`）返回空正文（抓包实证 2026-12-09）。
+  不实现 `auth.checkin`。
+- **文档**：`docs/reverse/xiaoyiwork/protocol.md` §2 给出两个 `agentId` 的完整原文与账号现状；
+  删除「账本只读第一页」这条已知问题；README 增加「额度为 0 时的行为」。
+- 验证：`node --test tests/*.test.mjs`（192 条）、`node scripts/check.mjs`、`node scripts/smoke.mjs`。
+
 ## 0.3.0 — 2026-12-09
 
 - **模型目录改为运行时从接口读。** 删除手写 8 条静态表（`CATALOG`、`staticModelTable`），

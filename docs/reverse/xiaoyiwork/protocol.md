@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `https://hag-drcn.op.dbankcloud.com/user-ability-gallery/v1/agent/user/query` | POST | 模型目录 | `captures/models-20261209.json`（抓包实证） |
 | `https://hag-drcn.op.dbankcloud.com/ability-billing/v1/agent-purchases-client/privilege/query` | POST | 点数余额与会员档 | `captures/billing-20261209.json`（抓包实证） |
-| `https://hag-drcn.op.dbankcloud.com/ability-billing/v1/agent-purchases-client/order/operate` | POST | 点数账本（发放记录＝进度条分母） | `captures/ledger-20261209.json`（抓包实证） |
+| `https://hag-drcn.op.dbankcloud.com/ability-billing/v1/agent-purchases-client/order/operate` | POST | 点数明细；**插件不读**，额度卡不用它 | 反编译实证（`findings/points-usage.md`） |
 | `https://hag-drcn.op.dbankcloud.com/celia/v1/sse-api/chat/completions` | POST | 聊天，只回 SSE | `captures/chat-entitlement-20261209.txt`（抓包实证） |
 | `https://hag-drcn.op.dbankcloud.com/celia/v1/sse-api/models` | GET | 不存在（404） | `../api-map.md` §0（抓包实证） |
 | `https://hag-drcn.op.dbankcloud.com/user-credential/v1/business-credential/create` | POST | 华为 AT → businessCredential | `../api-map.md` §0（抓包实证） |
@@ -19,7 +19,7 @@
 
 清单只保存一个 origin（`package.json` → `magpie.providers.xiaoyiwork.origin`）；路径是 `src/config.mjs` 与 `src/desktop-api.mjs` 的常量。
 
-单次实测延迟（2026-12-09，本机直连）：目录 643ms、余额 103ms、账本 168ms。
+单次实测延迟（2026-12-09，本机直连）：目录 643ms、余额 103ms（两次 privilege 查询并行）。
 
 ## 1. 模型目录
 
@@ -74,45 +74,90 @@
   上下文与输出取同族实测值（MiniMax 系 900k/512k、GLM 系 500k/128k），代码注释性文档见 `../api-map.md` §0.1。
 - 视觉：`Auto-Model` 按目录 `input` 声明填 `true`；2026-11-22 实测它是「静默丢图」，与本次声明冲突，标为未复测。
   其余模型的视觉来自 `findings/image-capability.md` 的 64×64 纯红 PNG 实测。
-- `gray: true` 只表示桌面端选择器置灰，不代表网关拒绝：本账号在 2026-12-01 至 12-06 的账本里有
-  `GLM_5.3`、`GLM_5.3-Flash`、`Kimi K3.1 Pro`、`OpenPangu` 等模型的真实扣费记录（`captures/ledger-20261209.json`）。
-  因此插件不把 `gray` 映射成 `disabled`。
+- `gray: true` 只表示桌面端选择器置灰，不代表网关拒绝：2026-11-22 用同一免费档账号实测
+  `GLM-5.3` 等 `gray:true` 模型返回 HTTP 200（`findings/live-e2e.md` §3）。因此插件不把 `gray` 映射成 `disabled`。
 - 别名：`auto` / `default` → `Auto-Model`；显示名与 id 都参与解析（大小写、空格与下划线归一）。
 
 ## 2. 额度
 
-`privilege/query` 响应里可当额度的字段只有 `aiPoints` 的 6 个余额键：
+额度只有一个接口：`POST /ability-billing/v1/agent-purchases-client/privilege/query`。同一路径换 `agentId` 取两组字段。
 
-| 键 | 本次值 | 含义 | 证据 |
+### 2.1 新会员（`agentId: "1"`）完整原文
+
+```json
+{"errorCode":"0","errorMessage":"Success","celiaPremiumPrivilege":{
+ "adSlogan":"小艺AI会员全新上线",
+ "membership":{"skuGroupId":"xy_free_benefit","skuGroupName":"小艺体验版","premiumMember":false,
+   "effectiveSkuId":null,"hasEverPaidCeliaMember":true},
+ "aiPoints":{"memberPoints":0.00,"purchasedPoints":0.00,"freePoints":0.00,
+   "compstPoints":0.00,"giftPoints":0.00,"totalPoints":0.00}}}
+```
+
+（抓包实证 2026-12-09，`captures/billing-20261209.json`。）
+
+| 键 | 本次值 | 含义 | 代码读取点 |
 |---|---:|---|---|
-| `memberPoints` | 0.00 | 会员点数余额 | 抓包实证 |
-| `purchasedPoints` | 0.00 | 购买点数余额 | 抓包实证 |
-| `freePoints` | 0.00 | 免费点数余额 | 抓包实证 |
-| `compstPoints` | 0.00 | 补偿点数余额 | 抓包实证 |
-| `giftPoints` | 0.00 | 赠送点数余额 | 抓包实证 |
-| `totalPoints` | 0.00 | 余额合计；桌面端唯一把它显示成「剩余点数」 | 抓包实证 + 反编译实证 |
+| `aiPoints.totalPoints` | 0.00 | 点数余额合计；桌面端唯一显示成「剩余点数」的键 | `normalizeQuota()` |
+| `aiPoints.memberPoints` / `purchasedPoints` / `freePoints` / `compstPoints` / `giftPoints` | 0.00 | 余额分项；`totalPoints` 缺失时求和兜底 | `normalizeQuota()` |
+| `membership.skuGroupName` | 小艺体验版 | 套餐显示名 | `plan` |
+| `membership.premiumMember` | false | 是否付费会员 | 透传参考 |
+| `membership.skuGroupId` | `xy_free_benefit` | 免费权益档 | 无 |
 
-会员档：`membership.skuGroupName = 小艺体验版`（抓包实证）。
+**这个响应没有总量字段**：没有 `usedPoints`、`quota`、`granted`、`period`、`expireTime`。
+所以「点数为 0」是接口直接给的余额，不是推导。
 
-「总量」只在账本 `order/operate` 的发放记录里：本次 22 条记录中有
-`{"change":"+200.00","type":3,"bizTitle":"体验版会员新增","bizDescription":"有效期至：2026/12/31","createTime":"2026-12-01 00:00"}`
-（抓包实证）。账本必须不带 `mediaIds` 才能查到这条（`findings/points-usage.md` §3.1，抓包实证）。
+### 2.2 旧套餐（平台 `agentId`）完整原文
 
-`auth.usage` 的输出规则：
+```json
+{"errorCode":"0","errorMessage":"Success","privilegeList":[],
+ "hasAvailableResource":true,"isCeliaMember":false,"occupyResource":false,"aiPointDetailDisplay":false}
+```
+
+（抓包实证 2026-12-09。）`privilegeList[]` 每项带 `privilegeName`、`total`/`quota`、`remaining`、`expireTime`，
+这是接口里**唯一**的「总量」来源；本账号为空数组，所以拿不到总量。
+
+### 2.3 额度卡片规则
 
 | 情况 | 输出 | 依据 |
 |---|---|---|
-| 账本里有本期发放 | `{ name:"点数", unit:"点数", used, amount, limit, display }` 画条；`used = (limit − balance) / limit × 100` | 总量与余额都来自接口 |
-| 账本没有正数发放 / 账本失败 | `{ name:"点数", display:"<余额>" }` 文字窗口，不给 `amount`/`limit`/`balance` | 只有余额就不能画条 |
+| `privilegeList` 有条目且 `total`/`quota` > 0 | `{name, unit:"点数", used, amount, limit, display}` 画条；`used = (total − remaining) / total × 100` | 总量与剩余都来自接口 |
+| `privilegeList` 为空 / 没有可用总量 | `{name:"点数", display:"<totalPoints>"}` 文字窗口，不给 `amount`/`limit`/`balance` | 只有余额就不画条 |
 
-`limit = max(本期发放, 余额)`，防止「余额大于本期发放」时出现负已用。账本 60 秒内有缓存，余额每次现取。
+插件不读点数明细 `order/operate`，也不用任何发放记录反推分母。余额每次现取，不做缓存。
+
+### 2.4 账号现状（2026-12-09）
+
+| 项 | 值 | 结论 |
+|---|---|---|
+| 余额 `totalPoints` | 0.00 | 点数为 0 |
+| 免费权益档 | `xy_free_benefit` | 体验版 |
+| 付费会员 | `premiumMember: false` | 未订阅付费档 |
+| 旧套餐 `privilegeList` | `[]` | 没有可用额度包 |
+| 聊天结果 | 10 个模型全部 `111110 用户权益校验失败` | 见 §3 |
+
+`111110` 的判定：余额 0 + 无任何额度包 → 权益校验失败。会员档仍在（`skuGroupName` 有值），
+不是「账号未授权某个模型」：换 `Auto-Model`、`LLM_DeepSeekV4_Think`、`MiniMax_M4` 等任一模型结果相同；
+也不是 `x-request-from` 枚举问题：`xiaoyiWork` 与 `openclaw` 两种取值都返回 111110。
 
 ## 3. 聊天与错误
 
 - 请求体是 OpenAI 兼容；上游只回 SSE，插件在本地把 SSE 翻成宿主需要的流或非流式聚合。
 - 点数不足时上游回 **HTTP 200 + SSE 错误帧** `{"error":{"code":"111110","message":"用户权益校验失败"}}`
-  （抓包实证，`captures/chat-entitlement-20261209.txt`）。插件映射为 402 `insufficient_quota`。
-- 2026-12-09 账号点数为 0，10 个模型全部回 111110；因此「模型可用性」以 2026-11-22/23 的实测与账本扣费记录为准。
+  （抓包实证，`captures/chat-entitlement-20261209.txt`）。插件映射为 402 `insufficient_quota`，
+  并保留厂商原文。这是额度不足语义，不是模型错误，也不是插件 bug。
+- 2026-12-09 账号点数为 0，10 个模型全部回 111110；「模型本身可调用」以 2026-11-22/23 的一次性实测为准（§1.3）。
+
+### 3.1 签到 / 任务 / 领取
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 全量接口清单里的签到 / 任务 / 领取路径 | 无 | `findings/` 列出的业务端点只有 `agent/user/query`、`pages/query`、`privilege/query`、`order/operate`、`fulfillment/...`、`celia-claw/...`（反编译实证） |
+| `签到` / `领取` / `兑换` / `checkin` / `dailyReward` / `reward` 字面量 | 0 命中 | `findings/models-quota.md` §4（反编译实证，main + renderer 全量 grep） |
+| `pages/query`（`pageType: CELIA_MEMBERSHIP_CONTROL`） | HTTP 200，正文为空 | 抓包实证 2026-12-09 |
+| `privilegeList` 领取类条目 | 空 | 抓包实证 2026-12-09 |
+
+结论：这个渠道没有可自动领取的点数入口。点数只能靠购买/升级会员（H5）或厂商发放（`type 3` 记录，客户端不触发）。
+插件不实现 `auth.checkin`。
 
 ## 4. 并发
 
@@ -137,4 +182,3 @@ N=32 起 p95 相对 N=16 翻倍（1855 → 3673ms），按「延迟翻倍取前�
 | `MiniMax_M4` / `GLM_5.4_VE` 的可用性、上下文、输出、视觉、工具 | 未实测 | 账号点数为 0，请求全部 111110 |
 | 目录是否存在第二页 | 未决 | 响应没有 `total`/`cursor`；本账号 10 条，请求 `limit: 500` |
 | `Auto-Model` 的图片输入 | 未核实 | 目录声明 `["text","image"]`，2026-11-22 实测静默丢图，本次未复测 |
-| 账本超过 100 条时的分母 | 未核实 | 本账号 22 条；只取第一页（新的在前） |

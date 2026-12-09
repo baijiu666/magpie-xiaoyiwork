@@ -116,24 +116,28 @@ test("不变量 3：安装目录后，上游 id 与显示名都解析回同一 i
   }
 })
 
-test("不变量 4：有真实分母才画条，没有分母只给文字；used 恒在 0–100", () => {
+test("不变量 4：有接口总量才画条，没有总量只给文字；used 恒在 0–100", () => {
   const random = seeded(4242)
   for (let run = 0; run < CASES; run += 1) {
     const balance = random.int(0, 5000) / 10
-    const grant = random.int(0, 5000) / 10
-    const ledger = grant > 0 ? [{ change: String(grant), createTime: "2026-12-01 00:00", type: 3 }] : []
-    const usage = buildUsage({ points: balance, membershipName: "小艺体验版" }, { ledger })
+    const withTotal = random.next() < 0.5
+    const total = random.int(1, 5000) / 10
+    const remaining = random.int(0, 5000) / 10
+    const privileges = withTotal ? [{ privilegeName: "点数包", total, remaining }] : []
+    const usage = buildUsage({ balance, plan: "小艺体验版", privileges })
     const window = usage.windows[0]
-    if (grant > 0) {
+    if (withTotal) {
       assert.ok(window.limit > 0, `run ${run}: 分母必须 > 0`)
+      assert.equal(window.limit, total, `run ${run}: 分母就是接口总量`)
       assert.ok(window.amount >= 0 && window.amount <= window.limit, `run ${run}: amount 范围`)
       assert.ok(window.used >= 0 && window.used <= 100, `run ${run}: used 必须 0–100`)
       assert.equal("balance" in window, false, `run ${run}: 有分母时不用余额冒充`)
+      assert.equal("balance" in usage, false, `run ${run}: 顶层不发 balance`)
     } else {
       assert.deepEqual(Object.keys(window).sort(), ["display", "name"], `run ${run}: 只有文字窗口`)
       assert.equal(window.display, balance.toLocaleString("zh-CN", { maximumFractionDigits: 2 }), `run ${run}`)
+      assert.equal(JSON.stringify(window).includes("limit"), false, `run ${run}: 不能凭空出分母`)
     }
-    assert.equal("balance" in usage, false, `run ${run}: 顶层不发 balance`)
   }
 })
 

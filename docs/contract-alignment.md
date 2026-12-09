@@ -75,14 +75,14 @@
 
 | 契约点 | 契约原状（出处） | 本插件做法 | 为什么 |
 |---|---|---|---|
-| 第三个参数 | 只有宿主给了 `signal` 才传第三个参数（§2.5） | `async usage(getAuth, _provider, opts = {})`，用 `opts?.signal`；账本查询用 `AbortSignal.any([timeout(4s), signal])` | 不解构 `{signal}` 会在宿主不传时炸；账本也要能被取消 |
+| 第三个参数 | 只有宿主给了 `signal` 才传第三个参数（§2.5） | `async usage(getAuth, _provider, opts = {})`，用 `opts?.signal` 透传给两次 `privilege/query` | 不解构 `{signal}` 会在宿主不传时炸 |
 | 顶层 / 窗口 `balance` | 顶层 `balance` **只认字符串**；窗口 `balance` **只认数字**（§2.5、§9 #17/#18） | 有窗口时不发顶层 `balance`；进度条窗口发 `used`/`amount`/`limit`（数字）+ `display`（字符串）；没有分母时发 `{name, display}` 文字窗口，不给 `balance` | 宿主会给 `balance` 加「剩余」前缀；只有余额时不该画条 |
-| 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5）；`used` 是 0–100 的百分数 | `amount = clamp(本期发放 − 余额, 0, limit)`，`used = round(amount / limit × 10000) / 100`，`limit = max(本期发放, 余额)`；本账号余额 0、本期发放 200 → `used 100`、`amount 200 / 200` | 分母来自厂商账本发放记录（`order/operate`，不带 `mediaIds`），不是「总量=剩余」的假分母；`used` 发绝对值会让宿主把进度条画到 20000% |
+| 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5）；`used` 是 0–100 的百分数 | `amount = limit − remaining`，`used = round(amount / limit × 10000) / 100`，`limit = privilegeList[].total|quota`；本账号 `privilegeList` 为空 → 只给余额文字窗口 `0` | 分母来自 `privilege/query` 的 `privilegeList[]`，不读点数明细，也不是「总量=剩余」的假分母；`used` 发绝对值会让宿主把进度条画到 20000% |
 | `used: null` / `windows: []` | 缺 `used` 不是 0；空数组合法（§2.5、§9 #1） | 进度条窗口显式给 `used`（可以是真实的 0）；降级窗口不给；只有错误卡片才是 `[]` | 0 是真实的 0%，不是「没说」 |
 | 上游没说余额 | 不要报 0；给 `aside` 或 `error`（§2.5） | 拿不到就 `usageError(message)` → `{error, windows: []}` | “不知道”不是“余额是 0” |
 | 401 / 403 的区分 | 契约只定义 `signIn` 取值，不规定何时标账号 | billing 401 先采纳本机「同 uid 且更新」的票重试一次（与聊天路径同策略）；`http.mjs` 把 401/403 的原始状态保留在 `upstreamStatus` 上，403 视为权益/权限 → `usageError`（不写 `signIn`） | 客户端刚换票时不该把账号标成待登录；权益 403 换票也救不回来 |
 | `signIn` / 时间 / 多窗口 | 只认 `expired` / `kept` / `renewed`；`when()` 只收 ISO / 秒 / 毫秒；可以多窗口（§2.5） | `usageError` 只透传三个值；**不产出任何时间字段**；只发一条「点数」窗口 | `expireTime` / `有效期至` 都不是额度重置时刻；拆套餐只会暗示第二份额度 |
-| 账本查询失败 | 契约不要求额度查询附带账本 | `fetchPointLedger` 4 秒硬超时、60 秒缓存；任何失败都 `ledger:null` → 文字窗口；`fetchBilling` 成功就仍返回卡片 | 补分母是锦上添花，不能拖垮余额卡 |
+| 旧套餐查询失败 | 契约不要求额度查询附带总量 | `fetchQuota` 并行两次：`agentId=1` 必跑，平台 `agentId` 失败只丢总量，余额卡片照常返回 | 总量是补充信息，不能拖垮余额卡 |
 
 ## 七、`provider.models` 与模型条目
 
