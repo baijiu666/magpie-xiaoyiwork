@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.3.4 — 2026-12-11
+
+- `marker` 改为仅在 `used > 0` 时输出：已用为 0 的窗口不再给 `marker`；有已用时 `marker` 仍等于 `used`。
+- 验证：`node --test tests/*.test.mjs`（192 条）全绿；`node scripts/check.mjs .` 通过 29 · 失败 0；属性测试「不变量 4」改为 `used > 0` 时 `marker === used`；真机 `magpie quota` 仍显示 `点数 0`。
+
 ## 0.3.3 — 2026-12-11
 
 - 额度窗口加 `marker`：有接口总量的窗口 `marker` 等于 `used`（宿主 0.1.6037+ 在 meter 该位置画竖线）；纯余额/文字窗口不给 `marker`。

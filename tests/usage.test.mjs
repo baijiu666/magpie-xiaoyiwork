@@ -96,6 +96,7 @@ test("quota 字段与 total 等价；剩余大于总量时夹到总量", () => {
   assert.equal(usage.windows[0].limit, 300)
   assert.equal(usage.windows[0].amount, 0)
   assert.equal(usage.windows[0].used, 0)
+  assert.equal(usage.windows[0].marker, undefined)
 })
 
 test("多个 privilege 条目 → 多个窗口，名字用接口的 privilegeName", () => {

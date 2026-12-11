@@ -25,7 +25,7 @@ function windowOf(privilege) {
     name,
     unit: POINT_UNIT,
     used,
-    marker: used,
+    ...(used > 0 ? { marker: used } : {}),
     amount,
     limit,
     display: `已用 ${formatPoints(amount)} / ${formatPoints(limit)} ${POINT_UNIT}`,
