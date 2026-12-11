@@ -50,7 +50,7 @@ export function buildUsage(snapshot, { accountId } = {}) {
   return {
     plan,
     ...user,
-    windows: [{ name: POINT_NAME, display: formatPoints(balance) }],
+    windows: [{ name: POINT_NAME, balance, unit: POINT_UNIT, balanceText: formatPoints(balance) }],
   }
 }
 

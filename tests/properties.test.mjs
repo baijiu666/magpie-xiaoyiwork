@@ -116,7 +116,7 @@ test("不变量 3：安装目录后，上游 id 与显示名都解析回同一 i
   }
 })
 
-test("不变量 4：有接口总量才画条，没有总量只给文字；used 恒在 0–100", () => {
+test("不变量 4：有接口总量才画条，没有总量只给余额；used 恒在 0–100", () => {
   const random = seeded(4242)
   for (let run = 0; run < CASES; run += 1) {
     const balance = random.int(0, 5000) / 10
@@ -134,8 +134,9 @@ test("不变量 4：有接口总量才画条，没有总量只给文字；used �
       assert.equal("balance" in window, false, `run ${run}: 有分母时不用余额冒充`)
       assert.equal("balance" in usage, false, `run ${run}: 顶层不发 balance`)
     } else {
-      assert.deepEqual(Object.keys(window).sort(), ["display", "name"], `run ${run}: 只有文字窗口`)
-      assert.equal(window.display, balance.toLocaleString("zh-CN", { maximumFractionDigits: 2 }), `run ${run}`)
+      assert.deepEqual(Object.keys(window).sort(), ["balance", "balanceText", "name", "unit"], `run ${run}: 只有余额窗口`)
+      assert.equal(window.balance, balance, `run ${run}: balance 是接口余额`)
+      assert.equal(window.balanceText, balance.toLocaleString("zh-CN", { maximumFractionDigits: 2 }), `run ${run}`)
       assert.equal(JSON.stringify(window).includes("limit"), false, `run ${run}: 不能凭空出分母`)
     }
   }

@@ -121,7 +121,7 @@
 | 情况 | 输出 | 依据 |
 |---|---|---|
 | `privilegeList` 有条目且 `total`/`quota` > 0 | `{name, unit:"点数", used, amount, limit, display}` 画条；`used = (total − remaining) / total × 100` | 总量与剩余都来自接口 |
-| `privilegeList` 为空 / 没有可用总量 | `{name:"点数", display:"<totalPoints>"}` 文字窗口，不给 `amount`/`limit`/`balance` | 只有余额就不画条 |
+| `privilegeList` 为空 / 没有可用总量 | `{name:"点数", balance:"<totalPoints>", unit:"点数", balanceText:"<千分位>"}` 余额窗口，不给 `amount`/`limit` | 只有余额就不画条；`balanceText` 由宿主原样显示 |
 
 插件不读点数明细 `order/operate`，也不用任何发放记录反推分母。余额每次现取，不做缓存。
 

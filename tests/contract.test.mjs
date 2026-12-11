@@ -438,7 +438,7 @@ test("usage：只打 privilege 两次（新会员 + 旧套餐），并联发出�
       legacyStartedAt > 0 && legacyStartedAt < celiaEndedAt,
       `两个 privilege 查询应并行（legacy=${legacyStartedAt}, celiaEnd=${celiaEndedAt}）`,
     )
-    assert.deepEqual(usage.windows, [{ name: "点数", display: "0" }])
+    assert.deepEqual(usage.windows, [{ name: "点数", balance: 0, unit: "点数", balanceText: "0" }])
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -514,7 +514,7 @@ test("usage：401 + 本机同 uid 更新的票 → 采纳新票重试一次，�
     const usage = await hooks.auth.usage(async () => auth, {}, {})
     assert.equal(celiaCalls, 2, "401 后必须用新票重试恰好一次")
     assert.equal(usage.error, undefined, "重试成功就不是登录失效")
-    assert.deepEqual(usage.windows, [{ name: "点数", display: "200" }])
+    assert.deepEqual(usage.windows, [{ name: "点数", balance: 200, unit: "点数", balanceText: "200" }])
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -587,7 +587,7 @@ test("usage：旧套餐查询失败只降级 —— 余额卡片照常返回", a
     assert.deepEqual(usage, {
       plan: "小艺体验版",
       user: "小艺Work 5621",
-      windows: [{ name: "点数", display: "200" }],
+      windows: [{ name: "点数", balance: 200, unit: "点数", balanceText: "200" }],
       actions: [EXPORT_ACTION],
     })
     assert.equal("error" in usage, false)

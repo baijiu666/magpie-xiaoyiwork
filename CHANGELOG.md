@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 0.3.2 — 2026-12-11
+
+- **只有余额的额度窗口改用 `balance` + `balanceText`。** `buildUsage` 在没有总量时输出
+  `{ name, balance, unit, balanceText }`：余额参与排序与停用判断，宿主 0.1.6037+ 原样显示
+  `balanceText`，不加「剩余」前缀。有总量时仍画条。
+- **测试**：`tests/usage.test.mjs`、`tests/contract.test.mjs`、`tests/properties.test.mjs` 改为断言
+  `balance`、`unit`、`balanceText`；属性测试的窗口键集合断言同步。
+- 验证：`node --test tests/*.test.mjs`（192 条）、`node scripts/check.mjs .`（29 项）、`node scripts/smoke.mjs`；
+  真机 `xiaoyiwork ... 点数 0` 不变，`/v1/magpie/quotas` 的窗口带 `balance`。
+
 ## 0.3.1 — 2026-12-09
 
 - **额度只用 `privilege/query`，删掉账本推导。** 余额取 `celiaPremiumPrivilege.aiPoints.totalPoints`；

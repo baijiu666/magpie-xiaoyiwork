@@ -40,7 +40,7 @@ const LEGACY_WITH_TOTAL = {
   ],
 }
 
-test("额度接口只有余额 → 文字窗口只显示余额，不编分母", () => {
+test("额度接口只有余额 → 余额窗口给 balance + balanceText，不编分母", () => {
   const snapshot = normalizeQuota(CELIA_ZERO, null)
   assert.deepEqual(snapshot, { balance: 0, plan: "小艺体验版", premiumMember: false, privileges: [] })
 
@@ -48,9 +48,8 @@ test("额度接口只有余额 → 文字窗口只显示余额，不编分母", 
   assert.deepEqual(usage, {
     plan: "小艺体验版",
     user: "178******97",
-    windows: [{ name: "点数", display: "0" }],
+    windows: [{ name: "点数", balance: 0, unit: "点数", balanceText: "0" }],
   })
-  assert.equal("balance" in usage, false)
   assert.equal(JSON.stringify(usage).includes("limit"), false, "没有总量就不能出 limit")
 })
 
@@ -75,7 +74,7 @@ test("额度接口给了总量与剩余 → 画条，used 是 0–100 的百分�
   assert.equal("balance" in usage, false)
 })
 
-test("privilegeList 的 total/quota 缺失或为 0 → 退回文字窗口，不用 0 当分母", () => {
+test("privilegeList 的 total/quota 缺失或为 0 → 退回余额窗口，不用 0 当分母", () => {
   const cases = [
     [{ privilegeList: [{ privilegeName: "x", remaining: 10 }] }, "点数"],
     [{ privilegeList: [{ privilegeName: "x", total: 0, remaining: 0 }] }, "点数"],
@@ -84,7 +83,7 @@ test("privilegeList 的 total/quota 缺失或为 0 → 退回文字窗口，不�
   ]
   for (const [legacy, expectedName] of cases) {
     const usage = buildUsage(normalizeQuota(CELIA_ZERO, legacy))
-    assert.deepEqual(usage.windows, [{ name: expectedName, display: "0" }], JSON.stringify(legacy))
+    assert.deepEqual(usage.windows, [{ name: expectedName, balance: 0, unit: "点数", balanceText: "0" }], JSON.stringify(legacy))
   }
 })
 
@@ -132,7 +131,7 @@ test("没有会员名字时 plan 回退小艺Work；accountId 进 user", () => {
   const usage = buildUsage({ balance: 10, plan: "", privileges: [] }, { accountId: "小艺Work 5621" })
   assert.equal(usage.plan, "小艺Work")
   assert.equal(usage.user, "小艺Work 5621")
-  assert.deepEqual(usage.windows, [{ name: "点数", display: "10" }])
+  assert.deepEqual(usage.windows, [{ name: "点数", balance: 10, unit: "点数", balanceText: "10" }])
 })
 
 test("usageError：只透传宿主认识的 signIn 值", () => {
