@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.3.3 — 2026-12-11
+
+- 额度窗口加 `marker`：有接口总量的窗口 `marker` 等于 `used`（宿主 0.1.6037+ 在 meter 该位置画竖线）；纯余额/文字窗口不给 `marker`。
+- 验证：`node --test tests/*.test.mjs`（192 条）全绿；属性测试「不变量 4」加 `marker === used`；真机 `magpie quota` 显示 `点数 0`，无报错。
+
 ## 0.3.2 — 2026-12-11
 
 - **只有余额的额度窗口改用 `balance` + `balanceText`。** `buildUsage` 在没有总量时输出

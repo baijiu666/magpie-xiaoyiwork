@@ -131,6 +131,7 @@ test("不变量 4：有接口总量才画条，没有总量只给余额；used �
       assert.equal(window.limit, total, `run ${run}: 分母就是接口总量`)
       assert.ok(window.amount >= 0 && window.amount <= window.limit, `run ${run}: amount 范围`)
       assert.ok(window.used >= 0 && window.used <= 100, `run ${run}: used 必须 0–100`)
+      assert.equal(window.marker, window.used, `run ${run}: marker 等于 used`)
       assert.equal("balance" in window, false, `run ${run}: 有分母时不用余额冒充`)
       assert.equal("balance" in usage, false, `run ${run}: 顶层不发 balance`)
     } else {

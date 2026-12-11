@@ -66,11 +66,13 @@ test("额度接口给了总量与剩余 → 画条，used 是 0–100 的百分�
       name: "点数包",
       unit: "点数",
       used: 75,
+      marker: 75,
       amount: 750,
       limit: 1000,
       display: "已用 750 / 1,000 点数",
     },
   ])
+  assert.equal(usage.windows[0].marker, usage.windows[0].used)
   assert.equal("balance" in usage, false)
 })
 

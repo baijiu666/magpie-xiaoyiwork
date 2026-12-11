@@ -1,6 +1,6 @@
 {
   "name": "@baijiu666/magpie-xiaoyiwork",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "This plugin connects magpie to the model gateway from Huawei HAG. The XiaoyiWork desktop client uses this gateway. The plugin reuses the sign-in record that the client keeps on this machine. The plugin does not need an API key.",
   "type": "module",
   "main": "./index.mjs",
