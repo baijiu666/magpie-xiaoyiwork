@@ -137,7 +137,7 @@ test("不变量 4：有接口总量才画条，没有总量只给余额；used �
     } else {
       assert.deepEqual(Object.keys(window).sort(), ["balance", "balanceText", "name", "unit"], `run ${run}: 只有余额窗口`)
       assert.equal(window.balance, balance, `run ${run}: balance 是接口余额`)
-      assert.equal(window.balanceText, balance.toLocaleString("zh-CN", { maximumFractionDigits: 2 }), `run ${run}`)
+      assert.equal(window.balanceText, String(balance), `run ${run}`)
       assert.equal(JSON.stringify(window).includes("limit"), false, `run ${run}: 不能凭空出分母`)
     }
   }

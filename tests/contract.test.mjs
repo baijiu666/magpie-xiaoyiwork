@@ -466,7 +466,7 @@ test("usage：旧套餐 privilegeList 有总量 → 按接口总量画条", asyn
   try {
     const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
     assert.deepEqual(usage.windows, [
-      { name: "点数包", unit: "点数", used: 70, marker: 70, amount: 70, limit: 100, display: "已用 70 / 100 点数" },
+      { name: "点数", unit: "点数", used: 70, marker: 70, amount: 70, limit: 100 },
     ])
   } finally {
     globalThis.fetch = originalFetch

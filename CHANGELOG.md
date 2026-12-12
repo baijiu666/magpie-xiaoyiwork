@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 0.3.5 — 2026-12-12
+
+- 多个 `privilegeList` 额度包同单位「点数」，改为汇总成一个窗口（`total` / `remaining` 求和），不再并列多条同 `unit` 窗口，也不会撞重名。`name` 用单位词「点数」。
+- 余额缺失不再按 0：`totalPoints` 与五个分项全缺失时 `balance` 为 `null`，窗口显示「未提供额度数据」。
+- 画条窗口去掉 `display`；`balanceText` 改纯数字，删除 `toLocaleString("zh-CN")`。
+- 数值先按 8.0 归一：剥货币符号、千分位与空白，`k` / `M` 默认 1024 进制。
+- 对账表新增 `docs/reverse/xiaoyiwork/reconcile.md`；`protocol.md §2.3`、`api-map.md §2.5`、README 同步。
+- 验证：`node --test` 195 项全绿，`node scripts/check.mjs` 通过 29 · 失败 0。
+
 ## 0.3.4 — 2026-12-11
 
 - `marker` 改为仅在 `used > 0` 时输出：已用为 0 的窗口不再给 `marker`；有已用时 `marker` 仍等于 `used`。
